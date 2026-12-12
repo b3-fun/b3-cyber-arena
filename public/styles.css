@@ -65,13 +65,13 @@ html[data-theme="dark"] #theme-btn .icon-moon {
   display: none;
 }
 
-/* ── Scenario & Launch Rail ────────────────────────────────────────────────── */
+/* ── Scenario & Launch Rail (strict single horizontal row on desktop!) ─────── */
 .ca-launch {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
+  gap: 10px;
+  padding: 8px 10px;
   flex-wrap: wrap;
 }
 
@@ -86,9 +86,9 @@ html[data-theme="dark"] #theme-btn .icon-moon {
 .ca-sc-btn {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   height: 36px;
-  padding: 0 12px;
+  padding: 0 11px;
   border: 0;
   border-radius: 8px;
   background: var(--app-sbg);
@@ -97,6 +97,7 @@ html[data-theme="dark"] #theme-btn .icon-moon {
   font-family: var(--b3-font-sans);
   font-size: 13px;
   font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
   transition:
     background-color 150ms ease,
@@ -551,7 +552,24 @@ html[data-theme="dark"] .ca-3d-tooltip {
 .ca-panel-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ca-d3-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  margin-right: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--app-stext);
+}
+
+.ca-d3-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 
 .ca-d3-body {

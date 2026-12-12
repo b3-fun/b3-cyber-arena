@@ -195,6 +195,11 @@
           <span class="b3-label tabular-nums" id="d3-subtitle">Shared real-time millisecond clock</span>
         </div>
         <div class="ca-panel-actions">
+          <div class="ca-d3-legend" aria-hidden="true">
+            <span><i class="ca-dot blue"></i>COW VMs</span>
+            <span><i class="ca-dot red"></i>Railway Turn</span>
+            <span><i class="ca-dot green"></i>Sealed / Blocked</span>
+          </div>
           <span class="b3-pill tabular-nums" data-tone="quiet" id="d3-clock-pill">0.00s</span>
           <button type="button" id="d3-replay-btn" class="b3-btn b3-btn-raised" data-size="xs" disabled>
             Replay ¼×
@@ -216,7 +221,7 @@
         </div>
         <div class="b3-tabs" id="proof-tabs" role="tablist" aria-label="Proof inspector tabs">
           <button type="button" role="tab" data-tab="exploits" aria-selected="true" class="active">Exploits</button>
-          <button type="button" role="tab" data-tab="diff" aria-selected="false">Patch Diff</button>
+          <button type="button" role="tab" data-tab="diff" aria-selected="false">Patch &amp; WAF</button>
           <button type="button" role="tab" data-tab="log" aria-selected="false">Live Log</button>
           <button type="button" role="tab" data-tab="infra" aria-selected="false">VM Receipts</button>
         </div>
@@ -226,19 +231,19 @@
         <!-- Tab 1: Clean 4-card Exploit Matrix (visible by default) -->
         <div class="ca-tab-pane" id="pane-exploits">
           <div class="ca-exploit-grid" id="exploit-list"></div>
-          <div class="ca-waf-strip" id="waf-strip" hidden>
-            <span class="b3-label">Compiled edge &amp; kernel rules</span>
-            <div class="ca-waf-chips mono" id="waf-rules"></div>
-          </div>
         </div>
 
-        <!-- Tab 2: Winning Patch Diff -->
+        <!-- Tab 2: Winning Patch Diff + Compiled WAF/Kernel Rules -->
         <div class="ca-tab-pane" id="pane-diff" hidden>
           <div class="ca-diff-bar">
             <span class="b3-label mono" id="diff-meta">service.py · verified inside isolated Firecracker COW microVM</span>
             <button type="button" id="copy-diff-btn" class="b3-btn b3-btn-raised" data-size="xs">Copy Diff</button>
           </div>
           <pre class="ca-diff-view mono" id="diff-view">Launch a battle to inspect the verified winning patch diff.</pre>
+          <div class="ca-waf-strip" id="waf-strip" hidden>
+            <span class="b3-label">Compiled edge &amp; kernel rules</span>
+            <div class="ca-waf-chips mono" id="waf-rules"></div>
+          </div>
         </div>
 
         <!-- Tab 3: Concise Chronological Battle Log -->

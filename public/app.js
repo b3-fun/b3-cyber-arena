@@ -59,17 +59,25 @@ function renderFeed() {
     .join("");
 }
 
+const SHORT_SCENARIOS = {
+  "fintech-payments": { name: "FinTech Payments", tag: "SQLi + JWT" },
+  "saas-multitenant": { name: "Multi-Tenant SaaS", tag: "IDOR + RCE" },
+  "ai-agent-gateway": { name: "AI Agent Gateway", tag: "Prompt + Exfil" },
+  "supply-chain-ci": { name: "Supply-Chain CI", tag: "Poisoned Hook" },
+};
+
 function renderScenarios() {
   if (!state.meta) return;
   const wrap = $("scenarios-list");
   wrap.innerHTML = state.meta.scenarios
-    .map(
-      (s) => `
+    .map((s) => {
+      const sh = SHORT_SCENARIOS[s.id] || { name: s.name, tag: s.badge };
+      return `
       <button type="button" class="ca-sc-btn ${s.id === state.selectedScenarioId ? "active" : ""}" data-sc="${s.id}" role="radio" aria-checked="${s.id === state.selectedScenarioId}">
-        <span>${esc(s.name)}</span>
-        <span class="ca-sc-tag">${esc(s.badge)}</span>
-      </button>`,
-    )
+        <span>${esc(sh.name)}</span>
+        <span class="ca-sc-tag">${esc(sh.tag)}</span>
+      </button>`;
+    })
     .join("");
 
   wrap.querySelectorAll(".ca-sc-btn").forEach((btn) => {

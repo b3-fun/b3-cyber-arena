@@ -338,14 +338,20 @@ export class OodaTimelineD3 {
 
     waveG
       .append("text")
-      .attr("x", (d) => x(d.start) + 5)
+      .attr("x", (d) => {
+        const w = Math.max(12, x(d.end) - x(d.start));
+        return w > 38 ? x(d.start) + 6 : x(d.start) + w + 5;
+      })
       .attr("y", blueY + 24)
-      .attr("fill", "#ffffff")
+      .attr("fill", (d) => (Math.max(12, x(d.end) - x(d.start)) > 38 ? "#ffffff" : tk.cobaltDeep))
       .attr("font-family", "var(--b3-font-mono)")
-      .attr("font-size", 11)
+      .attr("font-size", 11.5)
       .attr("font-weight", 600)
       .attr("pointer-events", "none")
-      .text((d) => (x(d.end) - x(d.start) > 38 ? `W${d.wave}` : ""));
+      .text((d) => {
+        const w = Math.max(12, x(d.end) - x(d.start));
+        return w > 72 ? `W${d.wave} · ${d.count} VMs` : `W${d.wave}`;
+      });
 
     // 5. Individual Firecracker MicroVM Swarm Strip (bottom half of Blue lane: 24 or 40 ticks!)
     const rows = 4;

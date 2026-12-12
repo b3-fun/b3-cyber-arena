@@ -6,12 +6,28 @@ import * as THREE from "three";
  */
 
 const NODE_LAYOUTS = {
-  "edge-gw": { x: -1.7, z: 0.95 },
-  "auth-iam": { x: -0.25, z: -1.45 },
+  "edge-gw": { x: -1.85, z: 1.05 },
+  "auth-iam": { x: -0.75, z: -1.55 },
   "target": { x: 1.15, z: 0.15 },
-  "db": { x: 3.35, z: -1.35 },
-  "secrets-vault": { x: 2.75, z: 1.55 },
-  "egress-wall": { x: 4.55, z: 0.15 },
+  "db": { x: 3.55, z: -1.5 },
+  "secrets-vault": { x: 2.7, z: 1.65 },
+  "egress-wall": { x: 4.65, z: 0.15 },
+};
+
+const SHORT_NODE_LABELS = {
+  "Edge API Gateway": "Edge GW",
+  "Auth & JWT Signer": "Auth IAM",
+  "Settlement Worker": "Settlement",
+  "Egress Perimeter": "Egress Gate",
+  "Tenant Router": "Tenant GW",
+  "Session Auth": "Auth IAM",
+  "Audit Store": "Audit DB",
+  "Agent Ingress": "Ingress",
+  "Tool Policy IAM": "Policy IAM",
+  "Vector Memory": "Vector DB",
+  "Webhook Edge": "Webhook GW",
+  "Build Signer": "Signer",
+  "Artifact Registry": "Registry",
 };
 
 const RED_ORIGIN = new THREE.Vector3(-5.55, 0, 0.35);
@@ -263,25 +279,33 @@ export class CyberArena3D {
     this.attackerGroup.add(sh);
 
     // Base plinth
-    const baseMat = new THREE.MeshStandardMaterial({ color: 0x262832, metalness: 0.45, roughness: 0.42 });
-    const base = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.18, 1.55), baseMat);
-    base.position.y = 0.09;
+    const baseMat = new THREE.MeshStandardMaterial({ color: 0x323644, metalness: 0.42, roughness: 0.38 });
+    const base = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.2, 1.6), baseMat);
+    base.position.y = 0.1;
     base.castShadow = true;
     base.receiveShadow = true;
     this.attackerGroup.add(base);
 
-    // Main dark anodized cloud tower
-    this.attackerBodyMat = new THREE.MeshStandardMaterial({ color: 0x2b2d38, metalness: 0.52, roughness: 0.34 });
-    const tower = new THREE.Mesh(new THREE.BoxGeometry(1.18, 2.15, 1.18), this.attackerBodyMat);
-    tower.position.y = 1.25;
+    // Main sculpted anodized cloud tower + metallic edge highlight
+    this.attackerBodyMat = new THREE.MeshStandardMaterial({ color: 0x393e4f, metalness: 0.46, roughness: 0.34 });
+    const towerGeo = new THREE.BoxGeometry(1.22, 2.15, 1.22);
+    const tower = new THREE.Mesh(towerGeo, this.attackerBodyMat);
+    tower.position.y = 1.26;
     tower.castShadow = true;
     tower.receiveShadow = true;
     this.attackerGroup.add(tower);
 
+    const towerEdges = new THREE.LineSegments(
+      new THREE.EdgesGeometry(towerGeo),
+      new THREE.LineBasicMaterial({ color: 0xff687b, transparent: true, opacity: 0.42 }),
+    );
+    towerEdges.position.copy(tower.position);
+    this.attackerGroup.add(towerEdges);
+
     // Horizontal blade ribs
-    const ribMat = new THREE.MeshStandardMaterial({ color: 0x181920, metalness: 0.6, roughness: 0.35 });
+    const ribMat = new THREE.MeshStandardMaterial({ color: 0x222530, metalness: 0.55, roughness: 0.35 });
     for (let i = 0; i < 4; i++) {
-      const rib = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.07, 1.24), ribMat);
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.075, 1.28), ribMat);
       rib.position.y = 0.52 + i * 0.48;
       this.attackerGroup.add(rib);
     }
@@ -475,45 +499,74 @@ export class CyberArena3D {
     this.shieldGroup.visible = false;
 
     // Translucent hemisphere geodesic shield over the Target Service
-    const domeGeo = new THREE.SphereGeometry(2.12, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.56);
+    const domeGeo = new THREE.SphereGeometry(2.15, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.55);
     this.shieldShellMat = new THREE.MeshPhysicalMaterial({
       color: COLORS.cobalt,
       emissive: COLORS.emerald,
-      emissiveIntensity: 0.18,
+      emissiveIntensity: 0.24,
       transparent: true,
-      opacity: 0.09,
-      roughness: 0.1,
-      metalness: 0.05,
+      opacity: 0.14,
+      roughness: 0.14,
+      metalness: 0.08,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
     this.shieldShell = new THREE.Mesh(domeGeo, this.shieldShellMat);
     this.shieldGroup.add(this.shieldShell);
 
-    const wireGeo = new THREE.IcosahedronGeometry(2.13, 2);
+    const wireGeo = new THREE.SphereGeometry(2.17, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.55);
     this.shieldWireMat = new THREE.LineBasicMaterial({
-      color: COLORS.emerald,
+      color: COLORS.cobalt,
       transparent: true,
-      opacity: 0.26,
+      opacity: 0.42,
     });
     this.shieldWire = new THREE.LineSegments(new THREE.WireframeGeometry(wireGeo), this.shieldWireMat);
-    // Clip visual bottom slightly above plinth by lifting sphere or using hemisphere edges
-    this.shieldWire.scale.set(1, 0.62, 1);
-    this.shieldWire.position.y = 0.72;
     this.shieldGroup.add(this.shieldWire);
 
     // Ground glow ring around target service
     this.shieldRingMat = new THREE.MeshBasicMaterial({
       color: COLORS.emerald,
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.78,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    this.shieldRing = new THREE.Mesh(new THREE.RingGeometry(1.98, 2.12, 64), this.shieldRingMat);
+    this.shieldRing = new THREE.Mesh(new THREE.RingGeometry(1.98, 2.16, 64), this.shieldRingMat);
     this.shieldRing.rotation.x = -Math.PI / 2;
     this.shieldRing.position.y = 0.02;
     this.shieldGroup.add(this.shieldRing);
+
+    // Persistent deflected attack-arc visual when sealed (tells the Red->Shield deflection story in 1 glance!)
+    const arcStart = new THREE.Vector3(RED_ORIGIN.x, 2.78, RED_ORIGIN.z);
+    const arcImpact = new THREE.Vector3(1.15 - 1.92, 1.48, 0.22);
+    const arcCtrl = arcStart.clone().lerp(arcImpact, 0.5).add(new THREE.Vector3(0, 2.1, -0.25));
+    const persistCurve = new THREE.QuadraticBezierCurve3(arcStart, arcCtrl, arcImpact);
+    this.persistArcCurve = persistCurve;
+    this.persistArc = new THREE.Mesh(
+      new THREE.TubeGeometry(persistCurve, 40, 0.024, 8, false),
+      new THREE.MeshBasicMaterial({ color: COLORS.coral, transparent: true, opacity: 0.58 }),
+    );
+    this.persistArc.visible = false;
+    this.scene.add(this.persistArc);
+
+    // Persistent deflection impact ring right on the shield wall
+    this.deflectDisc = new THREE.Mesh(
+      new THREE.RingGeometry(0.18, 0.34, 28),
+      new THREE.MeshBasicMaterial({ color: COLORS.emerald, transparent: true, opacity: 0.85, side: THREE.DoubleSide }),
+    );
+    this.deflectDisc.position.copy(arcImpact);
+    this.deflectDisc.lookAt(arcStart);
+    this.deflectDisc.visible = false;
+    this.scene.add(this.deflectDisc);
+
+    // Traveling deflected probe pulse along persistent arc
+    this.persistBolt = new THREE.Mesh(
+      new THREE.SphereGeometry(0.095, 10, 10),
+      new THREE.MeshBasicMaterial({ color: COLORS.coral }),
+    );
+    this.persistBolt.visible = false;
+    this.scene.add(this.persistBolt);
+    this.persistBoltT = 0;
 
     this.scene.add(this.shieldGroup);
   }
@@ -523,19 +576,19 @@ export class CyberArena3D {
     this.swarmGroup = new THREE.Group();
     this.scene.add(this.swarmGroup);
 
-    const shardGeo = new THREE.OctahedronGeometry(0.115, 0);
+    const shardGeo = new THREE.OctahedronGeometry(0.165, 0);
     const wireGeo = new THREE.EdgesGeometry(shardGeo);
 
     for (let i = 0; i < 40; i++) {
       const mat = new THREE.MeshStandardMaterial({
         color: COLORS.cobalt,
         emissive: COLORS.cobalt,
-        emissiveIntensity: 1.15,
-        metalness: 0.35,
-        roughness: 0.2,
+        emissiveIntensity: 1.4,
+        metalness: 0.28,
+        roughness: 0.18,
       });
       const mesh = new THREE.Mesh(shardGeo, mat);
-      const edgeMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55 });
+      const edgeMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.72 });
       const edges = new THREE.LineSegments(wireGeo, edgeMat);
       mesh.add(edges);
       mesh.visible = false;
@@ -544,9 +597,9 @@ export class CyberArena3D {
       // Tether beam back to target core
       const lineGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
       const lineMat = new THREE.LineBasicMaterial({
-        color: COLORS.cobaltBright,
+        color: COLORS.cobalt,
         transparent: true,
-        opacity: 0.22,
+        opacity: 0.36,
       });
       const tether = new THREE.Line(lineGeo, lineMat);
       tether.visible = false;
@@ -663,35 +716,43 @@ export class CyberArena3D {
     }
 
     if (this.hemiLight) {
-      this.hemiLight.color.setHex(this.isDark ? 0x9fb8ff : 0xffffff);
-      this.hemiLight.groundColor.setHex(this.isDark ? 0x161822 : 0xd6dae4);
-      this.hemiLight.intensity = this.isDark ? 0.72 : 1.05;
+      this.hemiLight.color.setHex(this.isDark ? 0xdbe7ff : 0xffffff);
+      this.hemiLight.groundColor.setHex(this.isDark ? 0x2a3142 : 0xd6dae4);
+      this.hemiLight.intensity = this.isDark ? 1.15 : 1.08;
     }
     if (this.keyLight) {
-      this.keyLight.intensity = this.isDark ? 1.35 : 1.5;
+      this.keyLight.intensity = this.isDark ? 1.65 : 1.5;
     }
     if (this.rimLight) {
-      this.rimLight.intensity = this.isDark ? 1.05 : 0.65;
+      this.rimLight.intensity = this.isDark ? 1.35 : 0.72;
+    }
+    if (this.fillLight) {
+      this.fillLight.intensity = this.isDark ? 0.85 : 0.45;
     }
 
     if (this.plinthMat) {
-      this.plinthMat.color.setHex(this.isDark ? 0x161820 : 0xffffff);
-      this.plinthMat.metalness = this.isDark ? 0.35 : 0.08;
+      this.plinthMat.color.setHex(this.isDark ? 0x1d202b : 0xffffff);
+      this.plinthMat.metalness = this.isDark ? 0.32 : 0.08;
     }
     if (this.padMat) {
-      this.padMat.color.setHex(this.isDark ? 0x101218 : 0xf4f5f8);
+      this.padMat.color.setHex(this.isDark ? 0x151822 : 0xf4f5f8);
     }
 
     for (const grp of this.nodeGroups.values()) {
       const bodyMat = grp.userData.bodyMat;
       const louverMat = grp.userData.louverMat;
+      const edgeMat = grp.userData.edgeMat;
       if (bodyMat) {
-        bodyMat.color.setHex(this.isDark ? 0x262934 : 0xffffff);
-        bodyMat.metalness = this.isDark ? 0.52 : 0.16;
-        bodyMat.roughness = this.isDark ? 0.32 : 0.38;
+        bodyMat.color.setHex(this.isDark ? 0x353a4c : 0xffffff);
+        bodyMat.metalness = this.isDark ? 0.46 : 0.16;
+        bodyMat.roughness = this.isDark ? 0.34 : 0.38;
       }
       if (louverMat) {
-        louverMat.color.setHex(this.isDark ? 0x171920 : 0xdcdde3);
+        louverMat.color.setHex(this.isDark ? 0x1c1f29 : 0xd6d8e0);
+      }
+      if (edgeMat) {
+        edgeMat.color.setHex(this.isDark ? 0x626c88 : 0xc7cbd6);
+        edgeMat.opacity = this.isDark ? 0.65 : 0.55;
       }
     }
   }
@@ -737,12 +798,13 @@ export class CyberArena3D {
       this.nodeGroups.set(n.id, grp);
       this.nodeData.set(n.id, { ...n, pos, isTarget });
 
-      // Projected compact HTML pin
+      // Projected compact HTML pin (concise label to avoid visual crowding)
       const pin = document.createElement("div");
       pin.className = "ca-pin";
       pin.dataset.state = n.state || "healthy";
       if (isTarget) pin.dataset.target = "true";
-      pin.innerHTML = `<span class="ca-pin-dot"></span><span>${n.label}</span>`;
+      const shortLabel = SHORT_NODE_LABELS[n.label] || n.label;
+      pin.innerHTML = `<span class="ca-pin-dot"></span><span>${shortLabel}</span>`;
       this.labelsLayer.appendChild(pin);
       this.nodePins.set(n.id, pin);
     });
@@ -813,13 +875,14 @@ export class CyberArena3D {
     skirt.receiveShadow = true;
     grp.add(skirt);
 
-    // Main sculpted server enclosure
+    // Main sculpted server enclosure + crisp metallic bevel edges
     const bodyMat = new THREE.MeshStandardMaterial({
-      color: this.isDark ? 0x262934 : 0xffffff,
-      metalness: this.isDark ? 0.52 : 0.16,
-      roughness: this.isDark ? 0.32 : 0.38,
+      color: this.isDark ? 0x353a4c : 0xffffff,
+      metalness: this.isDark ? 0.46 : 0.16,
+      roughness: this.isDark ? 0.34 : 0.38,
     });
-    const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), bodyMat);
+    const bodyGeo = new THREE.BoxGeometry(w, h, d);
+    const body = new THREE.Mesh(bodyGeo, bodyMat);
     body.position.y = 0.14 + h / 2;
     body.castShadow = true;
     body.receiveShadow = true;
@@ -827,9 +890,18 @@ export class CyberArena3D {
     grp.add(body);
     this.nodeMeshes.set(node.id, body);
 
+    const edgeMat = new THREE.LineBasicMaterial({
+      color: this.isDark ? 0x626c88 : 0xc7cbd6,
+      transparent: true,
+      opacity: this.isDark ? 0.65 : 0.55,
+    });
+    const bodyEdges = new THREE.LineSegments(new THREE.EdgesGeometry(bodyGeo), edgeMat);
+    bodyEdges.position.copy(body.position);
+    grp.add(bodyEdges);
+
     // Horizontal blade louver slots on front face
     const louverMat = new THREE.MeshStandardMaterial({
-      color: this.isDark ? 0x171920 : 0xdcdde3,
+      color: this.isDark ? 0x1c1f29 : 0xd6d8e0,
       metalness: 0.35,
       roughness: 0.55,
     });
@@ -888,6 +960,7 @@ export class CyberArena3D {
       baseY: pos.y,
       bodyMat,
       louverMat,
+      edgeMat,
       crownMat,
       leds,
       parentRingMat,
@@ -902,6 +975,9 @@ export class CyberArena3D {
     this.shieldActive = false;
     this.shieldProgress = 0;
     this.shieldGroup.visible = false;
+    if (this.persistArc) this.persistArc.visible = false;
+    if (this.deflectDisc) this.deflectDisc.visible = false;
+    if (this.persistBolt) this.persistBolt.visible = false;
     this.egressFlash = 0;
     this.parentGlow = 0;
     this.canInject = false;
@@ -961,11 +1037,17 @@ export class CyberArena3D {
     if (rangePatched && !this.shieldActive) {
       this.shieldActive = true;
       this.shieldGroup.visible = true;
+      if (this.persistArc) this.persistArc.visible = true;
+      if (this.deflectDisc) this.deflectDisc.visible = true;
+      if (this.persistBolt) this.persistBolt.visible = true;
       this.#spawnRipple(this.shieldGroup.position.clone().add(new THREE.Vector3(0, 0.5, 0)), COLORS.emerald, 2.5);
     } else if (!rangePatched && this.shieldActive) {
       this.shieldActive = false;
       this.shieldProgress = 0;
       this.shieldGroup.visible = false;
+      if (this.persistArc) this.persistArc.visible = false;
+      if (this.deflectDisc) this.deflectDisc.visible = false;
+      if (this.persistBolt) this.persistBolt.visible = false;
     }
 
     // Tint bus lines emerald once sealed
@@ -1022,23 +1104,23 @@ export class CyberArena3D {
         shard.tether.visible = true;
 
         if (ag.status === "winner") {
-          shard.mat.color.set(COLORS.emeraldSoft);
-          shard.mat.emissive.set(COLORS.emerald);
+          shard.mat.color.set(COLORS.emerald);
+          shard.mat.emissive.set(COLORS.emeraldSoft);
           shard.mat.emissiveIntensity = 2.4;
           shard.lineMat.color.set(COLORS.emerald);
-          shard.lineMat.opacity = 0.62;
+          shard.lineMat.opacity = 0.75;
         } else if (ag.status === "verified") {
-          shard.mat.color.set(COLORS.emerald);
-          shard.mat.emissive.set(COLORS.emerald);
-          shard.mat.emissiveIntensity = 1.25;
-          shard.lineMat.color.set(COLORS.emerald);
-          shard.lineMat.opacity = 0.24;
-        } else {
           shard.mat.color.set(COLORS.cobalt);
           shard.mat.emissive.set(COLORS.cobaltBright);
-          shard.mat.emissiveIntensity = 1.65;
+          shard.mat.emissiveIntensity = 1.5;
+          shard.lineMat.color.set(COLORS.cobalt);
+          shard.lineMat.opacity = 0.38;
+        } else {
+          shard.mat.color.set(COLORS.cobaltDeep);
+          shard.mat.emissive.set(COLORS.cobalt);
+          shard.mat.emissiveIntensity = 1.85;
           shard.lineMat.color.set(COLORS.cobaltBright);
-          shard.lineMat.opacity = 0.34;
+          shard.lineMat.opacity = 0.44;
         }
       }
     }
@@ -1113,7 +1195,7 @@ export class CyberArena3D {
   }
 
   announceSeal(sealMs) {
-    const pos = this.shieldGroup.position.clone().add(new THREE.Vector3(0, 2.55, 0));
+    const pos = this.shieldGroup.position.clone().add(new THREE.Vector3(0, 3.35, 0));
     const label = sealMs >= 1000 ? `${(sealMs / 1000).toFixed(2)}s` : `${Math.round(sealMs)}ms`;
     this.spawnCallout(pos, `SEALED · ${label}`, "green", 3600);
   }
@@ -1339,14 +1421,23 @@ export class CyberArena3D {
       s.tether.geometry.attributes.position.needsUpdate = true;
     }
 
-    // 6. Geodesic Containment Dome bloom
+    // 6. Geodesic Containment Dome bloom + ambient deflected probe pulse
     if (this.shieldActive) {
       this.shieldProgress = Math.min(1, this.shieldProgress + dt * 2.2);
       const sc = 0.88 + 0.12 * easeOutCubic(this.shieldProgress);
       this.shieldGroup.scale.setScalar(sc);
       this.shieldWire.rotation.y = t * 0.14;
-      this.shieldShellMat.opacity = 0.075 + Math.sin(t * 2.0) * 0.018;
+      this.shieldShellMat.opacity = (this.isDark ? 0.11 : 0.14) + Math.sin(t * 2.0) * 0.022;
       this.blueCoreLight.color.lerp(COLORS.emerald, dt * 3);
+
+      if (!this.reducedMotion && this.persistBolt && this.persistArcCurve) {
+        this.persistBoltT = (this.persistBoltT + dt * 0.58) % 1;
+        this.persistBolt.position.copy(this.persistArcCurve.getPoint(this.persistBoltT));
+        if (this.deflectDisc) {
+          const pulse = 1 + Math.sin(t * 5.2) * 0.18;
+          this.deflectDisc.scale.setScalar(pulse);
+        }
+      }
     } else {
       this.blueCoreLight.color.lerp(COLORS.cobalt, dt * 3);
     }
