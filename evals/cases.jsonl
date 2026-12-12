@@ -1,0 +1,4 @@
+{"input": {"scenario_id": "fintech-payments", "swarm_size": 24}, "expected": {"contains": "SEALED"}}
+{"input": {"scenario_id": "saas-control-plane", "swarm_size": 24}, "expected": {"contains": "SEALED"}}
+{"input": {"scenario_id": "ai-agent-gateway", "swarm_size": 24}, "expected": {"contains": "SEALED"}}
+{"input": {"scenario_id": "supply-chain-ci", "swarm_size": 40}, "expected": {"contains": "SEALED"}}

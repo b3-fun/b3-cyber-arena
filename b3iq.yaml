@@ -1,0 +1,73 @@
+version: 1
+name: cyber-arena
+description: Cyber Arena — Live External Railway Red Team vs. B3IQ Blue Defense Swarm (25–41 Firecracker microVMs) racing to exploit vs. patch, kernel-verify, and seal a live synthetic cyber range.
+
+infer:
+  models:
+    - id: b3os/default
+      kind: chat
+
+sandboxes:
+  - name: defender
+    template: code-interpreter
+    vcpu: 1
+    memory_mib: 512
+
+services:
+  - name: arena
+    description: Cyber Arena command center, live Railway Red Team runner, 24/40-agent B3IQ Blue Defense COW fork engine, synthetic range probe gateway, and real-time SVG network topology UI.
+    build:
+      template: base
+      lockfiles: [package.json, package-lock.json]
+      install: npm ci --omit=dev --no-audit --no-fund
+      egress:
+        mode: allowlist
+        allow: [registry.npmjs.org]
+    command: [node, src/server.ts]
+    env:
+      DATA_DIR: /tmp/cyber-arena-data
+      B3IQ_MODEL: b3os/default
+      SANDBOX_TEMPLATE: code-interpreter
+      SANDBOX_VCPU: "1"
+      SANDBOX_MEMORY_MIB: "512"
+      REDTEAM_URL: https://b3-cyber-redteam-production.up.railway.app
+      PUBLIC_BASE_URL: https://cyber-arena.b3iq.app
+      PORT: "8000"
+    ports:
+      - port: 8000
+        access: public
+    readiness:
+      http:
+        port: 8000
+        path: /healthz
+      timeout_s: 120
+    vcpu: 1
+    memory_mib: 512
+    uses:
+      - model/b3os/default
+      - sandbox/defender
+    grant:
+      spend_cap_usd: 15
+    egress:
+      mode: allowlist
+      allow:
+        - b3-cyber-redteam-production.up.railway.app
+    restart: on-failure
+    drain_s: 30
+
+evals:
+  - name: cyber-arena-smoke
+    description: Verifies all 4 synthetic cyber-range scenarios, Blue Swarm patch verification, exploit sealing, unified diff generation, and API contract.
+    service: arena
+    cases: evals/cases.jsonl
+    call:
+      port: 8000
+      method: POST
+      path: /api/eval
+    scorers:
+      - name: eval-ok
+        field: $.ok
+        equals: true
+      - name: expected-summary
+        field: $.summary
+        contains: $.expected.contains

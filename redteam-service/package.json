@@ -1,0 +1,12 @@
+{
+  "name": "b3-cyber-redteam",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

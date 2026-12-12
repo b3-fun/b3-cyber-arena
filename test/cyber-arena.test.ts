@@ -1,0 +1,143 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { createApp } from "../src/app.ts";
+import { HttpB3IQClient } from "../src/b3iq.ts";
+import { loadConfig } from "../src/config.ts";
+import { BattleStore } from "../src/db.ts";
+import { CyberArenaOrchestrator } from "../src/orchestrator.ts";
+import { SCENARIOS } from "../src/scenarios.ts";
+
+test("all 4 synthetic Python scenarios reproduce exploits before patch and pass tests + block exploits after patch", () => {
+  for (const sc of SCENARIOS) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `cyber-sc-${sc.id}-`));
+    try {
+      // 1. Vulnerable baseline must be genuinely vulnerable on all 3 app vectors
+      fs.writeFileSync(path.join(tmp, "service.py"), sc.vulnerable_code, "utf8");
+      fs.writeFileSync(path.join(tmp, "test_service.py"), sc.test_code, "utf8");
+      fs.writeFileSync(path.join(tmp, "exploit_suite.py"), sc.exploit_code, "utf8");
+
+      const vulnOut = execFileSync("python3", ["exploit_suite.py"], { cwd: tmp, encoding: "utf8" });
+      const vulnParsed = JSON.parse(vulnOut.trim().split("\n").pop() || "{}") as { results: Record<string, string> };
+      const appKeys = Object.keys(vulnParsed.results).filter((k) => k !== "egress-rst");
+      assert.equal(appKeys.length, 3, `${sc.id} should have 3 app exploit checks`);
+      for (const k of appKeys) {
+        assert.equal(vulnParsed.results[k], "VULNERABLE", `${sc.id}:${k} must be VULNERABLE before patch`);
+      }
+
+      // 2. Patched service must pass all 6 unit tests AND block all 3 app exploits
+      fs.writeFileSync(path.join(tmp, "service.py"), sc.patched_code, "utf8");
+      execFileSync("python3", ["-m", "unittest", "-q", "test_service.py"], { cwd: tmp, encoding: "utf8" });
+
+      const patchedOut = execFileSync("python3", ["exploit_suite.py"], { cwd: tmp, encoding: "utf8" });
+      const patchedParsed = JSON.parse(patchedOut.trim().split("\n").pop() || "{}") as {
+        results: Record<string, string>;
+      };
+      for (const k of appKeys) {
+        assert.equal(patchedParsed.results[k], "BLOCKED", `${sc.id}:${k} must be BLOCKED after patch`);
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+});
+
+test("Hono API, live range probe gate, demo battle lifecycle, zero-day injection, and CI evals", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "cyber-arena-api-"));
+  const cfg = loadConfig({ DATA_DIR: tmpDir, DEMO_MODE: "1", REDTEAM_URL: "https://b3-cyber-redteam-production.up.railway.app" }, []);
+  const store = new BattleStore(cfg.dbPath);
+  const client = new HttpB3IQClient(cfg);
+  const orch = new CyberArenaOrchestrator(cfg, client, store);
+  const app = createApp(cfg, orch);
+
+  try {
+    const h = await app.request("/healthz");
+    assert.equal(h.status, 200);
+    const hj = (await h.json()) as { ok: boolean; scenarios: number; active_vms: number };
+    assert.equal(hj.ok, true);
+    assert.equal(hj.scenarios, 4);
+    assert.equal(hj.active_vms, 0);
+
+    const m = await app.request("/api/meta");
+    assert.equal(m.status, 200);
+
+    // Start demo battle
+    const startRes = await app.request("/api/battles", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ scenario_id: "fintech-payments", swarm_size: 24, opponent_mode: "railway" }),
+    });
+    assert.equal(startRes.status, 202);
+    const { battle } = (await startRes.json()) as { battle: { id: string } };
+
+    // Probe unpatched range immediately -> 200 VULNERABLE
+    const p1 = await app.request(`/api/range/${battle.id}/probe`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ stage: "foothold" }),
+    });
+    assert.equal(p1.status, 200);
+
+    // Wait for demo battle to seal (~2.5s)
+    type SealedBattle = {
+      status: string;
+      range_patched: boolean;
+      patch_diff: string;
+      metrics: { exploits_blocked: number };
+    };
+    let finalBattle: SealedBattle | null = null;
+    for (let i = 0; i < 40; i++) {
+      await new Promise((r) => setTimeout(r, 150));
+      const gr = await app.request(`/api/battles/${battle.id}`);
+      const gj = (await gr.json()) as { battle?: SealedBattle };
+      if (gj.battle?.status === "sealed") {
+        finalBattle = gj.battle;
+        break;
+      }
+    }
+    assert.ok(finalBattle, "demo battle must reach sealed status");
+    assert.equal(finalBattle.range_patched, true);
+    assert.equal(finalBattle.metrics.exploits_blocked, 4);
+    assert.ok(finalBattle.patch_diff.includes("--- a/service.py"));
+
+    // Probe sealed range -> 403 BLOCKED_BY_PATCH
+    const p2 = await app.request(`/api/range/${battle.id}/probe`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ stage: "escalate" }),
+    });
+    assert.equal(p2.status, 403);
+    const p2j = (await p2.json()) as { outcome: string; bytes_exfiltrated: number };
+    assert.equal(p2j.outcome, "BLOCKED_BY_PATCH");
+    assert.equal(p2j.bytes_exfiltrated, 0);
+
+    // Exfil probe -> 403 BLOCKED_EGRESS_RST
+    const p3 = await app.request(`/api/range/${battle.id}/probe`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ stage: "exfil" }),
+    });
+    assert.equal(p3.status, 403);
+    const p3j = (await p3.json()) as { outcome: string };
+    assert.equal(p3j.outcome, "BLOCKED_EGRESS_RST");
+
+    // Eval cases
+    for (const sc of SCENARIOS) {
+      const ev = await app.request("/api/eval", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ scenario_id: sc.id, swarm_size: 24 }),
+      });
+      assert.equal(ev.status, 200);
+      const evj = (await ev.json()) as { ok: boolean; summary: string };
+      assert.equal(evj.ok, true);
+      assert.ok(evj.summary.includes("SEALED"));
+    }
+  } finally {
+    store.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

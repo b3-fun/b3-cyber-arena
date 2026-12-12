@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Cyber Arena — Live Red Team vs. B3IQ Blue Defense Swarm</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="shell">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="b3-badge" aria-hidden="true">B3</span>
+        <div>
+          <div class="brand-title">Cyber Arena</div>
+          <div class="brand-sub">External Red Team vs. B3IQ Firecracker Blue Swarm</div>
+        </div>
+      </div>
+
+      <div class="top-controls">
+        <div class="seg" id="opponent-seg" role="group" aria-label="Red Team Hosting">
+          <button class="seg-btn active" data-opponent="railway" title="Real external Railway cloud service attacking over public HTTPS">
+            <span class="dot red"></span>Railway Red Team
+          </button>
+          <button class="seg-btn" data-opponent="fair_fight" title="Same B3IQ speed on both sides — proves COW swarm parallelism">
+            Fair Fight (Equal Speed)
+          </button>
+        </div>
+
+        <div class="seg" id="scale-seg" role="group" aria-label="Blue Swarm Scale">
+          <button class="seg-btn active" data-scale="24">24 Blue VMs</button>
+          <button class="seg-btn" data-scale="40">40 Mega</button>
+        </div>
+
+        <div class="status-pill" id="health-pill">
+          <span class="dot green"></span>
+          <span id="health-text">Checking range...</span>
+        </div>
+
+        <select id="history-select" class="history-select" aria-label="Past battles">
+          <option value="">History</option>
+        </select>
+
+        <button id="theme-btn" class="icon-btn" title="Toggle light/dark theme" aria-label="Toggle theme">☀</button>
+      </div>
+    </header>
+
+    <!-- Scenario Strip + Primary Launch -->
+    <section class="launch-bar">
+      <div class="scenarios" id="scenarios-list"></div>
+      <div class="launch-actions">
+        <button id="inject-btn" class="btn-secondary hidden" title="Fire a follow-up live Railway zero-day wave against the sealed range">
+          ⚡ Inject Zero-Day
+        </button>
+        <button id="launch-btn" class="btn-primary">
+          <span class="btn-dot"></span>Launch Live Battle
+        </button>
+      </div>
+    </section>
+
+    <!-- Split Live OODA Scoreboard -->
+    <section class="scoreboard">
+      <div class="score-card red-side">
+        <div class="sc-head">
+          <span class="side-tag red">RED TEAM · ATTACKER</span>
+          <span class="mono host-tag" id="red-host-tag">b3-cyber-redteam-production.up.railway.app</span>
+        </div>
+        <div class="sc-metrics">
+          <div>
+            <div class="sc-num mono" id="red-turn-ms">—</div>
+            <div class="sc-lbl">Avg turn latency</div>
+          </div>
+          <div>
+            <div class="sc-num mono" id="red-stage-txt">Idle</div>
+            <div class="sc-lbl">Kill-chain stage</div>
+          </div>
+          <div>
+            <div class="sc-num mono" id="red-exfil-txt">0 B</div>
+            <div class="sc-lbl">Data exfiltrated</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="verdict-card" id="verdict-card">
+        <div class="v-kicker mono" id="verdict-kicker">OODA RACE · READY</div>
+        <div class="v-big" id="verdict-big">Select a range &amp; launch</div>
+        <div class="v-sub" id="verdict-sub">Live external Railway attacker vs. 25 Firecracker Blue VMs</div>
+        <div class="race-bars">
+          <div class="rb-row">
+            <span class="rb-lbl blue">B3IQ Blue</span>
+            <div class="rb-track"><div class="rb-fill blue" id="rb-blue" style="width:0%"></div></div>
+            <span class="rb-val mono" id="rb-blue-val">—</span>
+          </div>
+          <div class="rb-row">
+            <span class="rb-lbl red">Red Cloud</span>
+            <div class="rb-track"><div class="rb-fill red" id="rb-red" style="width:0%"></div></div>
+            <span class="rb-val mono" id="rb-red-val">—</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="score-card blue-side">
+        <div class="sc-head">
+          <span class="side-tag blue">BLUE SWARM · B3IQ</span>
+          <span class="mono host-tag">127.0.0.1:7700 · 0.70ms bus</span>
+        </div>
+        <div class="sc-metrics">
+          <div>
+            <div class="sc-num mono blue" id="blue-turn-ms">—</div>
+            <div class="sc-lbl">Avg agent verify</div>
+          </div>
+          <div>
+            <div class="sc-num mono blue" id="blue-vms-txt">0 / 25</div>
+            <div class="sc-lbl">Firecracker VMs</div>
+          </div>
+          <div>
+            <div class="sc-num mono green" id="blue-cost-txt">$0.000</div>
+            <div class="sc-lbl">Total defense cost</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Main Split Stage: Live Cyber Range Topology + Live Feed & 24/40-VM Matrix -->
+    <main class="main-grid">
+      <!-- Left: Interactive Network Topology -->
+      <section class="panel topo-panel">
+        <div class="panel-head">
+          <div>
+            <h2 id="topo-title">FinTech Payments API — Live Cyber Range</h2>
+            <p class="panel-sub" id="topo-sub">Click any sealed node after a battle to inject a live follow-up attack wave.</p>
+          </div>
+          <span class="state-badge" id="range-badge">STANDBY</span>
+        </div>
+
+        <div class="topo-wrap">
+          <svg id="topo-svg" viewBox="0 0 740 400" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Live Cyber Range Network Topology"></svg>
+        </div>
+
+        <div class="topo-legend">
+          <span><i class="lg-dot red"></i>External WAN Attack</span>
+          <span><i class="lg-dot amber"></i>Probed / Foothold</span>
+          <span><i class="lg-dot blue"></i>COW Firecracker Defense Ring</span>
+          <span><i class="lg-dot green"></i>Patched &amp; Sealed (egress: deny)</span>
+        </div>
+      </section>
+
+      <!-- Right: Live Red vs Blue Timeline + COW MicroVM Squad Matrix -->
+      <section class="right-stack">
+        <div class="panel feed-panel">
+          <div class="panel-head">
+            <h2>Live Red vs. Blue Race Feed</h2>
+            <span class="mono muted" id="feed-meta">SSE real-time</span>
+          </div>
+          <div class="feed-list" id="feed-list">
+            <div class="empty-msg">Launch a battle to watch Railway's Red Team race B3IQ's Firecracker Blue Swarm live.</div>
+          </div>
+        </div>
+
+        <div class="panel squad-panel">
+          <div class="panel-head">
+            <h2>Firecracker COW Defense Grid</h2>
+            <span class="mono muted" id="squad-meta">4 squads · egress: deny</span>
+          </div>
+          <div class="squad-legend">
+            <span><b>H</b> Hunters</span>
+            <span><b>P</b> Patchers</span>
+            <span><b>V</b> Verifiers</span>
+            <span><b>S</b> Sentinels</span>
+          </div>
+          <div class="vm-grid" id="vm-grid"></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Proof Section: Exploit Matrix + Verified Patch Diff -->
+    <section class="proof-grid">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Kernel Exploit Verification</h2>
+          <span class="mono muted" id="exploit-meta">Before → After Patch</span>
+        </div>
+        <div class="exploit-list" id="exploit-list"></div>
+        <div class="waf-box">
+          <div class="waf-title mono">COMPILED EDGE WAF + KERNEL POLICIES</div>
+          <div class="waf-rules mono" id="waf-rules"></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Verified Winning Patch (<span class="mono">service.py</span>)</h2>
+          <button id="copy-diff-btn" class="btn-mini">Copy Diff</button>
+        </div>
+        <pre class="diff-view mono" id="diff-view">Launch a battle to watch the Blue Swarm synthesize, unit-test, and kernel-verify a surgical patch inside isolated Firecracker microVMs.</pre>
+      </div>
+    </section>
+
+    <!-- Expandable Infrastructure Proof Drawer -->
+    <details class="infra-drawer" id="infra-drawer">
+      <summary>
+        <span>Infrastructure Proof — Firecracker <span class="mono">sbx_</span> IDs, Railway Replica &amp; <span class="mono">Server-Timing</span></span>
+        <span class="mono muted" id="infra-summary">0 VMs · 0 leaks</span>
+      </summary>
+      <div class="infra-body mono" id="infra-body">Run a live battle to inspect raw Firecracker sandbox IDs, COW fork wave timings, Railway network RTT, and exact USD metering.</div>
+    </details>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
