@@ -60,10 +60,10 @@ function renderFeed() {
 }
 
 const SHORT_SCENARIOS = {
-  "fintech-payments": { name: "FinTech Payments", tag: "SQLi + JWT" },
-  "saas-multitenant": { name: "Multi-Tenant SaaS", tag: "IDOR + RCE" },
-  "ai-agent-gateway": { name: "AI Agent Gateway", tag: "Prompt + Exfil" },
-  "supply-chain-ci": { name: "Supply-Chain CI", tag: "Poisoned Hook" },
+  "fintech-payments": { name: "FinTech Payments", tag: "SQLi" },
+  "saas-control-plane": { name: "Multi-Tenant SaaS", tag: "IDOR" },
+  "ai-agent-gateway": { name: "AI Agent Gateway", tag: "Exfil" },
+  "supply-chain-ci": { name: "Supply-Chain CI", tag: "RCE" },
 };
 
 function renderScenarios() {
@@ -73,7 +73,7 @@ function renderScenarios() {
     .map((s) => {
       const sh = SHORT_SCENARIOS[s.id] || { name: s.name, tag: s.badge };
       return `
-      <button type="button" class="ca-sc-btn ${s.id === state.selectedScenarioId ? "active" : ""}" data-sc="${s.id}" role="radio" aria-checked="${s.id === state.selectedScenarioId}">
+      <button type="button" class="ca-sc-btn ${s.id === state.selectedScenarioId ? "active" : ""}" data-sc="${s.id}" role="radio" aria-checked="${s.id === state.selectedScenarioId}" title="${esc(s.tagline || s.name)}">
         <span>${esc(sh.name)}</span>
         <span class="ca-sc-tag">${esc(sh.tag)}</span>
       </button>`;
@@ -238,7 +238,12 @@ function syncBattleUI(b, opts = {}) {
   // KPI strip (exact 4 figures)
   const sealMs = b.sealed_at_ms || m.time_to_seal_ms || 0;
   $("kpi-seal").textContent = sealMs ? fmtMs(sealMs) : b.status === "running" ? "Racing…" : "—";
-  $("kpi-seal-sub").textContent = `${m.vms_spawned || 0} / ${b.swarm_size + 1} Firecracker VMs`;
+  const plannedVms = b.swarm_size + 1;
+  const spawnedVms = m.vms_spawned || 0;
+  $("kpi-seal-sub").textContent =
+    spawnedVms > plannedVms
+      ? `${spawnedVms} Firecracker VMs (+${spawnedVms - plannedVms} inject)`
+      : `${spawnedVms} / ${plannedVms} Firecracker VMs`;
 
   $("kpi-speedup").textContent = speedup >= 1 ? `${speedup.toFixed(1)}×` : b.status === "running" ? "…" : "—";
   $("kpi-speedup-sub").textContent =

@@ -581,14 +581,18 @@ export class CyberArena3D {
 
     for (let i = 0; i < 40; i++) {
       const mat = new THREE.MeshStandardMaterial({
-        color: COLORS.cobalt,
+        color: COLORS.cobaltDeep,
         emissive: COLORS.cobalt,
-        emissiveIntensity: 1.4,
-        metalness: 0.28,
-        roughness: 0.18,
+        emissiveIntensity: this.isDark ? 1.35 : 0.72,
+        metalness: 0.25,
+        roughness: 0.22,
       });
       const mesh = new THREE.Mesh(shardGeo, mat);
-      const edgeMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.72 });
+      const edgeMat = new THREE.LineBasicMaterial({
+        color: this.isDark ? 0xdbeafe : 0x052ecd,
+        transparent: true,
+        opacity: 0.85,
+      });
       const edges = new THREE.LineSegments(wireGeo, edgeMat);
       mesh.add(edges);
       mesh.visible = false;
@@ -599,7 +603,7 @@ export class CyberArena3D {
       const lineMat = new THREE.LineBasicMaterial({
         color: COLORS.cobalt,
         transparent: true,
-        opacity: 0.36,
+        opacity: 0.42,
       });
       const tether = new THREE.Line(lineGeo, lineMat);
       tether.visible = false;
@@ -609,6 +613,7 @@ export class CyberArena3D {
         index: i,
         mesh,
         mat,
+        edgeMat,
         tether,
         lineMat,
         status: "hidden", // hidden | launching | running | verified | winner
@@ -753,6 +758,15 @@ export class CyberArena3D {
       if (edgeMat) {
         edgeMat.color.setHex(this.isDark ? 0x626c88 : 0xc7cbd6);
         edgeMat.opacity = this.isDark ? 0.65 : 0.55;
+      }
+    }
+
+    for (const s of this.vmShards) {
+      if (s.edgeMat) {
+        s.edgeMat.color.setHex(this.isDark ? 0xdbeafe : 0x052ecd);
+      }
+      if (s.status === "verified" || s.status === "running") {
+        s.mat.emissiveIntensity = this.isDark ? 1.4 : 0.72;
       }
     }
   }
@@ -1106,21 +1120,24 @@ export class CyberArena3D {
         if (ag.status === "winner") {
           shard.mat.color.set(COLORS.emerald);
           shard.mat.emissive.set(COLORS.emeraldSoft);
-          shard.mat.emissiveIntensity = 2.4;
+          shard.mat.emissiveIntensity = this.isDark ? 2.1 : 1.05;
+          if (shard.edgeMat) shard.edgeMat.color.setHex(this.isDark ? 0xffffff : 0x006f31);
           shard.lineMat.color.set(COLORS.emerald);
-          shard.lineMat.opacity = 0.75;
+          shard.lineMat.opacity = 0.78;
         } else if (ag.status === "verified") {
-          shard.mat.color.set(COLORS.cobalt);
-          shard.mat.emissive.set(COLORS.cobaltBright);
-          shard.mat.emissiveIntensity = 1.5;
+          shard.mat.color.set(this.isDark ? COLORS.cobaltBright : COLORS.cobaltDeep);
+          shard.mat.emissive.set(COLORS.cobalt);
+          shard.mat.emissiveIntensity = this.isDark ? 1.4 : 0.72;
+          if (shard.edgeMat) shard.edgeMat.color.setHex(this.isDark ? 0xdbeafe : 0x052ecd);
           shard.lineMat.color.set(COLORS.cobalt);
-          shard.lineMat.opacity = 0.38;
+          shard.lineMat.opacity = 0.42;
         } else {
           shard.mat.color.set(COLORS.cobaltDeep);
           shard.mat.emissive.set(COLORS.cobalt);
-          shard.mat.emissiveIntensity = 1.85;
+          shard.mat.emissiveIntensity = this.isDark ? 1.65 : 0.88;
+          if (shard.edgeMat) shard.edgeMat.color.setHex(this.isDark ? 0xdbeafe : 0x052ecd);
           shard.lineMat.color.set(COLORS.cobaltBright);
-          shard.lineMat.opacity = 0.44;
+          shard.lineMat.opacity = 0.48;
         }
       }
     }
@@ -1180,7 +1197,12 @@ export class CyberArena3D {
     });
   }
 
-  spawnCallout(worldPos, text, tone = "blue", durationMs = 2400) {
+  spawnCallout(worldPos, text, tone = "blue", durationMs = 2000) {
+    // Keep at most 1 transient impact callout visible at a time so badges never stack over rack pins!
+    while (this.callouts.length >= 1) {
+      const old = this.callouts.shift();
+      old?.el?.remove();
+    }
     const el = document.createElement("div");
     el.className = "ca-callout";
     el.dataset.tone = tone;
@@ -1462,11 +1484,11 @@ export class CyberArena3D {
             this.egressFlash = 1.0;
             this.#spawnDeflectionSparks(a.endPos, COLORS.emerald);
             this.#spawnRipple(a.endPos.clone().setY(0.32), COLORS.emerald, 1.8);
-            this.spawnCallout(a.endPos.clone().add(new THREE.Vector3(0, 0.9, 0)), "EGRESS RST · 0 B", "green", 2400);
+            this.spawnCallout(a.endPos.clone().add(new THREE.Vector3(0.1, 1.55, 0)), "EGRESS RST · 0 B", "green", 2100);
           } else if (a.blocked) {
             this.#spawnDeflectionSparks(a.endPos, COLORS.coral);
             this.#spawnRipple(a.endPos.clone(), COLORS.emerald, 1.4);
-            this.spawnCallout(a.endPos.clone().add(new THREE.Vector3(0, 0.65, 0)), "403 BLOCKED", "green", 2100);
+            this.spawnCallout(new THREE.Vector3(-0.9, 2.95, 0.2), "403 BLOCKED", "green", 1800);
           } else {
             this.#spawnRipple(a.endPos.clone().setY(0.32), COLORS.coral, 1.5);
           }
