@@ -10,13 +10,17 @@ import type { OpponentMode, SwarmSize } from "./types.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, "../public");
+const THREE_DIR = path.resolve(__dirname, "../node_modules/three/build");
+const D3_FILE = path.resolve(__dirname, "../node_modules/d3/dist/d3.min.js");
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".js": "application/javascript; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
+  ".woff2": "font/woff2",
   ".json": "application/json; charset=utf-8",
 };
 
@@ -217,6 +221,30 @@ export function createApp(config: AppConfig, orchestrator: CyberArenaOrchestrato
       summary: ok
         ? `SEALED ${scenario.name} (${swarmSize} Blue agents / ${swarmSize + 1} Firecracker VMs, 4 exploit vectors, 6 unit tests)`
         : `FAILED validation for ${scenario.id}`,
+    });
+  });
+
+  // Local vendor bundles (Three.js & D3) — zero external CDN dependency
+  app.get("/vendor/three/:file", (c) => {
+    const file = c.req.param("file");
+    if (!/^[a-zA-Z0-9._-]+\.js$/.test(file)) return c.text("Not Found", 404);
+    const full = path.join(THREE_DIR, file);
+    if (!full.startsWith(THREE_DIR) || !fs.existsSync(full)) return c.text("Not Found", 404);
+    return new Response(fs.readFileSync(full), {
+      headers: {
+        "content-type": "application/javascript; charset=utf-8",
+        "cache-control": "public, max-age=86400",
+      },
+    });
+  });
+
+  app.get("/vendor/d3/d3.min.js", (c) => {
+    if (!fs.existsSync(D3_FILE)) return c.text("Not Found", 404);
+    return new Response(fs.readFileSync(D3_FILE), {
+      headers: {
+        "content-type": "application/javascript; charset=utf-8",
+        "cache-control": "public, max-age=86400",
+      },
     });
   });
 

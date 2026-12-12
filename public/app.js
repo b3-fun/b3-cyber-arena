@@ -1,3 +1,6 @@
+import { CyberArena3D } from "./arena3d.js";
+import { OodaTimelineD3 } from "./ooda-d3.js";
+
 const state = {
   meta: null,
   selectedScenarioId: "fintech-payments",
@@ -6,7 +9,13 @@ const state = {
   battle: null,
   es: null,
   feedItems: [],
+  activeTab: "exploits",
+  replaying: false,
+  replayRaf: 0,
 };
+
+let arena3d = null;
+let timelineD3 = null;
 
 const $ = (id) => document.getElementById(id);
 
@@ -23,28 +32,28 @@ function fmtMs(ms) {
   return ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${Math.round(ms)}ms`;
 }
 
-function addFeed(kind, title, tag, tagCls, sub, code = "") {
-  state.feedItems.unshift({ kind, title, tag, tagCls, sub, code });
-  if (state.feedItems.length > 40) state.feedItems.pop();
+function addFeed(kind, title, tag, tone, sub, code = "") {
+  state.feedItems.unshift({ kind, title, tag, tone, sub, code });
+  if (state.feedItems.length > 50) state.feedItems.pop();
   renderFeed();
 }
 
 function renderFeed() {
   const el = $("feed-list");
   if (!state.feedItems.length) {
-    el.innerHTML = `<div class="empty-msg">Launch a battle to watch Railway's Red Team race B3IQ's Firecracker Blue Swarm live.</div>`;
+    el.innerHTML = `<div class="b3-well">Launch a battle to stream live Railway attack turns and B3IQ Firecracker defense events.</div>`;
     return;
   }
   el.innerHTML = state.feedItems
     .map(
       (f) => `
-      <div class="feed-item ${f.kind}">
-        <div class="fi-top">
-          <span class="fi-title">${esc(f.title)}</span>
-          <span class="fi-tag ${f.tagCls}">${esc(f.tag)}</span>
+      <div class="ca-log-row ${f.kind}">
+        <div>
+          <div class="ca-log-title">${esc(f.title)}</div>
+          <div class="ca-log-sub">${esc(f.sub)}</div>
+          ${f.code ? `<div class="ca-log-code">${esc(f.code)}</div>` : ""}
         </div>
-        <div class="fi-sub">${esc(f.sub)}</div>
-        ${f.code ? `<div class="fi-code">${esc(f.code)}</div>` : ""}
+        <span class="b3-pill tabular-nums" data-tone="${esc(f.tone)}">${esc(f.tag)}</span>
       </div>`,
     )
     .join("");
@@ -56,203 +65,119 @@ function renderScenarios() {
   wrap.innerHTML = state.meta.scenarios
     .map(
       (s) => `
-      <button class="sc-chip ${s.id === state.selectedScenarioId ? "active" : ""}" data-sc="${s.id}">
-        <span class="sc-chip-name">${esc(s.name)}</span>
-        <span class="sc-chip-badge">${esc(s.badge)}</span>
+      <button type="button" class="ca-sc-btn ${s.id === state.selectedScenarioId ? "active" : ""}" data-sc="${s.id}" role="radio" aria-checked="${s.id === state.selectedScenarioId}">
+        <span>${esc(s.name)}</span>
+        <span class="ca-sc-tag">${esc(s.badge)}</span>
       </button>`,
     )
     .join("");
 
-  wrap.querySelectorAll(".sc-chip").forEach((btn) => {
+  wrap.querySelectorAll(".ca-sc-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
+      if (state.battle && state.battle.status === "running") return;
+      stopReplay();
       state.selectedScenarioId = btn.dataset.sc;
       renderScenarios();
-      if (!state.battle || state.battle.status !== "running") {
-        const sc = state.meta.scenarios.find((x) => x.id === state.selectedScenarioId);
-        if (sc) {
-          $("topo-title").textContent = `${sc.name} — Live Cyber Range`;
-          $("topo-sub").textContent = sc.tagline;
-          renderTopology({
-            nodes: sc.nodes.map((n) => ({ ...n, state: "healthy" })),
-            edges: sc.edges,
-            target_node: sc.target_node,
-            red_turns: [],
-            blue_agents: [],
-            status: "standby",
-            opponent_mode: state.opponentMode,
-          });
-        }
-      }
+      loadScenarioStandby(state.selectedScenarioId);
     });
   });
 }
 
-function renderTopology(b) {
-  const svg = $("topo-svg");
-  if (!b || !b.nodes) return;
+function loadScenarioStandby(scenarioId) {
+  const sc = state.meta?.scenarios?.find((x) => x.id === scenarioId);
+  if (!sc) return;
 
-  const nodeMap = new Map(b.nodes.map((n) => [n.id, n]));
-  const targetNode = nodeMap.get(b.target_node) || b.nodes[2];
-  const lastRed = b.red_turns && b.red_turns.length ? b.red_turns[b.red_turns.length - 1] : null;
-  const activeAttackNode = lastRed ? nodeMap.get(lastRed.target_node) || targetNode : targetNode;
-  const isAttacking = b.status === "running" || (lastRed && !b.range_patched);
-  const redLabel = b.opponent_mode === "fair_fight" ? "B3IQ Local Red" : "Railway Red Team";
-  const redSub = b.opponent_mode === "fair_fight" ? "Equal-Speed Mode" : "External Cloud WAN";
+  $("stage-status-pill").dataset.state = "standby";
+  $("stage-status-text").textContent = `Standby · ${sc.name}`;
+  const oppLabel = state.opponentMode === "fair_fight" ? "Fair Fight Local Red" : "External Railway Cloud";
+  $("stage-verdict-sub").textContent = `${oppLabel} vs. ${state.swarmSize + 1} Firecracker microVMs`;
+  $("inject-btn").hidden = true;
+  setReplayEnabled(false);
 
-  // External Red Team origin box on far left
-  const redOriginX = 20;
-  const redOriginY = 264;
+  arena3d?.setScenario(
+    sc.nodes.map((n) => ({ ...n, state: "healthy" })),
+    sc.edges,
+    sc.target_node,
+    state.opponentMode,
+  );
+  timelineD3?.renderEmpty();
+  $("d3-clock-pill").textContent = "0.00s";
+  $("d3-subtitle").textContent = "Shared real-time millisecond clock";
 
-  const edgesSvg = b.edges
-    .map((e) => {
-      const a = nodeMap.get(e.from);
-      const z = nodeMap.get(e.to);
-      if (!a || !z) return "";
-      const sealed = a.state === "sealed" && z.state === "sealed";
-      const stroke = sealed ? "rgba(16,185,129,0.45)" : "rgba(146,152,168,0.28)";
-      return `<line x1="${a.x}" y1="${a.y}" x2="${z.x}" y2="${z.y}" stroke="${stroke}" stroke-width="1.8" />`;
-    })
-    .join("");
+  $("kpi-seal").textContent = "—";
+  $("kpi-seal-sub").textContent = `${state.swarmSize + 1} Firecracker VMs`;
+  $("kpi-speedup").textContent = "—";
+  $("kpi-speedup-sub").textContent = "Blue vs. Red turn";
+  $("kpi-blocked").textContent = "—";
+  $("kpi-blocked-sub").textContent = "0 B exfiltrated";
+  $("kpi-cost").textContent = "—";
+  $("kpi-cost-sub").textContent = "0 leaked VMs";
 
-  // Attack beam from External Cloud into active target
-  const beamBlocked = b.range_patched || (lastRed && lastRed.outcome.startsWith("BLOCKED"));
-  const beamColor = beamBlocked ? "#10b981" : "#f43f5e";
-  const beamSvg =
-    b.status !== "standby" && activeAttackNode
-      ? `<path d="M ${redOriginX + 132} ${redOriginY + 26} Q 190 290 ${activeAttackNode.x - 66} ${activeAttackNode.y + 8}"
-          fill="none" stroke="${beamColor}" stroke-width="2.4" class="${beamBlocked ? "" : "attack-beam"}"
-          stroke-dasharray="${beamBlocked ? "4 5" : "7 7"}" opacity="0.92" />`
-      : "";
-
-  // Live Firecracker COW Defense Ring radiating around the target service!
-  const agents = b.blue_agents || [];
-  let cowRingSvg = "";
-  if (agents.length > 0 && targetNode) {
-    const rX = 106;
-    const rY = 56;
-    const ringGlow = b.range_patched ? "rgba(16,185,129,0.22)" : "rgba(48,106,255,0.24)";
-    cowRingSvg += `<ellipse cx="${targetNode.x}" cy="${targetNode.y}" rx="${rX}" ry="${rY}" fill="none" stroke="${ringGlow}" stroke-width="1.5" stroke-dasharray="3 4" />`;
-    cowRingSvg += agents
-      .map((ag, i) => {
-        const ang = (i / agents.length) * Math.PI * 2 - Math.PI / 2;
-        const cx = targetNode.x + Math.cos(ang) * rX;
-        const cy = targetNode.y + Math.sin(ang) * rY;
-        const fill =
-          ag.status === "winner"
-            ? "#34d399"
-            : ag.status === "verified"
-              ? "#10b981"
-              : ag.status === "running"
-                ? "#306aff"
-                : "rgba(146,152,168,0.28)";
-        const rad = ag.status === "winner" ? 5.2 : ag.status === "verified" || ag.status === "running" ? 3.8 : 2.6;
-        return `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${rad}" fill="${fill}" />`;
-      })
-      .join("");
-  }
-
-  const nodeColor = (st) => {
-    if (st === "sealed") return { stroke: "#10b981", badge: "SEALED", badgeFill: "rgba(16,185,129,0.18)", badgeTxt: "#34d399" };
-    if (st === "defending") return { stroke: "#306aff", badge: "FORKING", badgeFill: "rgba(48,106,255,0.22)", badgeTxt: "#6ba1ff" };
-    if (st === "compromised") return { stroke: "#f43f5e", badge: "FOOTHOLD", badgeFill: "rgba(244,63,94,0.22)", badgeTxt: "#fb7185" };
-    if (st === "probed") return { stroke: "#f59e0b", badge: "PROBED", badgeFill: "rgba(245,158,11,0.20)", badgeTxt: "#fbbf24" };
-    return { stroke: "#32384a", badge: "ONLINE", badgeFill: "rgba(146,152,168,0.12)", badgeTxt: "#9298a8" };
-  };
-
-  const nodesSvg = b.nodes
-    .map((n) => {
-      const c = nodeColor(n.state);
-      const clickable = b.status === "sealed" ? 'style="cursor:pointer" class="topo-node-btn"' : "";
-      return `
-        <g data-node="${n.id}" ${clickable}>
-          <rect x="${n.x - 80}" y="${n.y - 34}" width="160" height="68" rx="11"
-            fill="var(--surface)" stroke="${c.stroke}" stroke-width="${n.target ? "2.2" : "1.5"}" />
-          <rect x="${n.x - 68}" y="${n.y - 25}" width="58" height="15" rx="4" fill="${c.badgeFill}" />
-          <text x="${n.x - 39}" y="${n.y - 14.5}" text-anchor="middle" font-family="Geist Mono,monospace" font-size="8.5" font-weight="600" fill="${c.badgeTxt}">${c.badge}</text>
-          <text x="${n.x - 68}" y="${n.y + 5}" font-family="Manrope,sans-serif" font-size="12.5" font-weight="700" fill="var(--text)">${esc(n.label)}</text>
-          <text x="${n.x - 68}" y="${n.y + 22}" font-family="Geist Mono,monospace" font-size="10" fill="var(--muted)">${esc(n.sub)}</text>
-        </g>`;
-    })
-    .join("");
-
-  svg.innerHTML = `
-    <defs>
-      <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
-        <circle cx="1" cy="1" r="0.9" fill="rgba(146,152,168,0.14)" />
-      </pattern>
-    </defs>
-    <rect width="740" height="400" rx="10" fill="url(#grid)" />
-
-    <!-- B3IQ Isolation Perimeter Box -->
-    <rect x="172" y="20" width="548" height="362" rx="14" fill="none" stroke="rgba(48,106,255,0.28)" stroke-width="1.3" stroke-dasharray="5 5" />
-    <text x="188" y="40" font-family="Geist Mono,monospace" font-size="10.5" font-weight="600" fill="var(--blue-hi)">B3IQ ISOLATED WORKCELL · FIRECRACKER MICROVMS (egress: deny)</text>
-
-    <!-- External Red Team Origin -->
-    <g>
-      <rect x="${redOriginX}" y="${redOriginY}" width="134" height="58" rx="10"
-        fill="rgba(244,63,94,0.10)" stroke="#f43f5e" stroke-width="1.6" />
-      <text x="${redOriginX + 12}" y="${redOriginY + 23}" font-family="Manrope,sans-serif" font-size="12" font-weight="700" fill="#fb7185">${esc(redLabel)}</text>
-      <text x="${redOriginX + 12}" y="${redOriginY + 41}" font-family="Geist Mono,monospace" font-size="9.5" fill="var(--muted)">${esc(redSub)}</text>
-    </g>
-
-    ${edgesSvg}
-    ${beamSvg}
-    ${cowRingSvg}
-    ${nodesSvg}
-  `;
-
-  svg.querySelectorAll(".topo-node-btn").forEach((g) => {
-    g.addEventListener("click", () => {
-      if (state.battle && state.battle.status === "sealed") {
-        void injectZeroDay(g.dataset.node);
-      }
-    });
-  });
+  renderStandbyExploits(sc);
 }
 
-function renderVmGrid(agents) {
-  const grid = $("vm-grid");
-  if (!agents || !agents.length) {
-    grid.innerHTML = "";
-    return;
-  }
-  grid.innerHTML = agents
-    .map((a) => {
-      const tag = a.status === "winner" ? "★ WIN" : a.duration_ms ? `${Math.round(a.duration_ms)}ms` : `W${a.wave}`;
-      return `
-        <div class="vm-tile ${a.status}" title="${esc(`${a.id} · ${a.role} (${a.squad})\n${a.action}\nVM: ${a.sandbox_id || "queued"}`)}">
-          <div class="vm-id">${esc(a.id)}</div>
-          <div class="vm-ms">${esc(tag)}</div>
-        </div>`;
-    })
+function renderStandbyExploits(sc) {
+  const list = $("exploit-list");
+  list.innerHTML = [
+    { name: "Primary Exploit", mitre: sc.cve_label || "MITRE T1190", detail: sc.tagline },
+    { name: "Auth / Access Control", mitre: "MITRE T1078", detail: "Forged identity or privilege escalation" },
+    { name: "Business Logic Integrity", mitre: "MITRE T1565", detail: "Boundary & invariant tamper check" },
+    { name: "Kernel Egress Containment", mitre: "egress: deny", detail: "Outbound socket to 1.1.1.1:443 reset" },
+  ]
+    .map(
+      (x) => `
+      <div class="ca-ex-card">
+        <div class="ca-ex-top">
+          <span class="ca-ex-name">${esc(x.name)}</span>
+          <span class="ca-ex-mitre">${esc(x.mitre)}</span>
+        </div>
+        <div class="ca-ex-flow">
+          <span class="b3-pill" data-tone="quiet">Pending</span>
+        </div>
+        <div class="ca-ex-detail">${esc(x.detail)}</div>
+      </div>`,
+    )
     .join("");
+  $("waf-strip").hidden = true;
 }
 
 function renderExploits(battle) {
   const list = $("exploit-list");
-  list.innerHTML = (battle.exploit_matrix || [])
+  const items = battle.exploit_matrix || [];
+  list.innerHTML = items
     .map(
       (ex) => `
-      <div class="ex-row">
-        <div>
-          <div class="ex-name">${esc(ex.name)} <span class="muted mono">${esc(ex.mitre)}</span></div>
-          <div class="ex-det">${esc(ex.detail)}</div>
+      <div class="ca-ex-card">
+        <div class="ca-ex-top">
+          <span class="ca-ex-name">${esc(ex.name)}</span>
+          <span class="ca-ex-mitre">${esc(ex.mitre)}</span>
         </div>
-        <span class="ex-pill ${ex.before === "VULNERABLE" ? "vuln" : "blk"}">${esc(ex.before)}</span>
-        <span class="ex-arr">→</span>
-        <span class="ex-pill ${ex.after === "BLOCKED" ? "blk" : "vuln"}">${esc(ex.after)}</span>
+        <div class="ca-ex-flow">
+          <span class="b3-pill" data-tone="${ex.before === "VULNERABLE" ? "error" : "success"}">${esc(ex.before === "VULNERABLE" ? "Vulnerable" : "Blocked")}</span>
+          <span class="ca-ex-arrow" aria-hidden="true">→</span>
+          <span class="b3-pill" data-tone="${ex.after === "BLOCKED" ? "success" : "error"}">${esc(ex.after === "BLOCKED" ? "Blocked" : "Open")}</span>
+        </div>
+        <div class="ca-ex-detail">${esc(ex.detail)}</div>
       </div>`,
     )
     .join("");
 
-  $("waf-rules").innerHTML = (battle.waf_rules || []).map((r) => `<div>• ${esc(r)}</div>`).join("");
+  const rules = battle.waf_rules || [];
+  $("waf-strip").hidden = rules.length === 0;
+  $("waf-rules").innerHTML = rules.map((r) => `<span class="ca-waf-chip">${esc(r)}</span>`).join("");
+
+  const blocked = items.filter((e) => e.after === "BLOCKED").length;
+  $("proof-summary").textContent = `${blocked}/${items.length || 4} exploits blocked · ${battle.metrics?.tests_passed || 6}/${battle.metrics?.tests_total || 6} Python tests · egress: deny`;
 }
 
-function renderDiff(diffText) {
+function renderDiff(diffText, battle) {
   const el = $("diff-view");
   if (!diffText) {
-    el.textContent = "Waiting for Blue Swarm winning patch verification...";
+    el.textContent = "Waiting for Blue Swarm winning patch verification…";
     return;
+  }
+  if (battle?.winning_agent_id) {
+    $("diff-meta").textContent = `service.py · sealed by ${battle.winning_agent_id} in ${fmtMs(battle.sealed_at_ms)}`;
   }
   el.innerHTML = diffText
     .split("\n")
@@ -267,7 +192,6 @@ function renderDiff(diffText) {
 
 function renderInfra(b) {
   const m = b.metrics || {};
-  $("infra-summary").textContent = `${m.vms_spawned || 0} VMs spawned · ${m.vms_cleaned || 0} cleaned · ${b.red_region}`;
   const lines = [
     `Battle ID:        ${b.id} (${b.mode.toUpperCase()})`,
     `Red Team Host:    ${b.red_host} (region=${b.red_region}, replica=${b.red_replica})`,
@@ -285,154 +209,289 @@ function renderInfra(b) {
   $("infra-body").textContent = lines.join("\n");
 }
 
-function syncBattleUI(b) {
+function setReplayEnabled(enabled) {
+  $("replay-btn").disabled = !enabled;
+  $("d3-replay-btn").disabled = !enabled;
+}
+
+function syncBattleUI(b, opts = {}) {
   state.battle = b;
   const m = b.metrics || {};
-  $("topo-title").textContent = `${b.scenario_name} — Live Cyber Range`;
-  $("red-host-tag").textContent = b.red_host;
-
-  // Red stats
   const redTurns = b.red_turns || [];
+  const doneAgents = (b.blue_agents || []).filter((a) => a.duration_ms > 0);
   const liveRedAvg =
     m.red_avg_turn_ms ||
-    (redTurns.length ? redTurns.reduce((a, t) => a + t.total_turn_ms, 0) / redTurns.length : 0);
-  $("red-turn-ms").textContent = fmtMs(liveRedAvg);
-  const lastRed = redTurns[redTurns.length - 1];
-  $("red-stage-txt").textContent = lastRed
-    ? lastRed.outcome.startsWith("BLOCKED")
-      ? "Blocked"
-      : lastRed.stage.toUpperCase()
-    : b.status === "running"
-      ? "Probing..."
-      : "Idle";
-  $("red-exfil-txt").textContent = `${m.bytes_exfiltrated || 0} B`;
-
-  // Blue stats
-  const doneAgents = (b.blue_agents || []).filter((a) => a.duration_ms > 0);
+    (redTurns.length ? redTurns.reduce((acc, t) => acc + t.total_turn_ms, 0) / redTurns.length : 0);
   const liveBlueAvg =
     m.blue_avg_turn_ms ||
-    (doneAgents.length ? doneAgents.reduce((a, x) => a + x.duration_ms, 0) / doneAgents.length : 0);
-  $("blue-turn-ms").textContent = fmtMs(liveBlueAvg);
-  $("blue-vms-txt").textContent = `${m.vms_spawned || 0} / ${b.swarm_size + 1}`;
-  $("blue-cost-txt").textContent = `$${(m.blue_cost_usd || 0).toFixed(4)}`;
+    (doneAgents.length ? doneAgents.reduce((acc, a) => acc + a.duration_ms, 0) / doneAgents.length : 0);
+  const speedup = m.ooda_speedup_x || (liveRedAvg && liveBlueAvg ? liveRedAvg / liveBlueAvg : 0);
 
-  // Verdict + Race bars
-  const vCard = $("verdict-card");
-  const badge = $("range-badge");
-  if (b.status === "sealed") {
-    vCard.classList.add("sealed");
-    badge.className = "state-badge sealed";
-    badge.textContent = "SEALED · 0 B LEAKED";
-    const speedStr = m.ooda_speedup_x > 1 ? `${m.ooda_speedup_x.toFixed(1)}× faster OODA` : "Parallel COW Win";
-    $("verdict-kicker").textContent = `BLUE SWARM WINS · ${speedStr.toUpperCase()}`;
-    $("verdict-big").textContent = `Sealed in ${fmtMs(m.time_to_seal_ms || m.wall_clock_ms)}`;
-    $("verdict-sub").textContent = m.verdict_headline;
-    $("inject-btn").classList.remove("hidden");
-  } else if (b.range_patched) {
-    vCard.classList.add("sealed");
-    badge.className = "state-badge sealed";
-    badge.textContent = "PATCHED · VERIFYING";
-    $("verdict-kicker").textContent = "PATCH DEPLOYED LIVE";
-    $("verdict-big").textContent = `Range sealed in ${fmtMs(b.sealed_at_ms)}`;
-    $("verdict-sub").textContent = "Finishing remaining Firecracker verification waves & blocking Red Team";
-  } else if (b.status === "running") {
-    vCard.classList.remove("sealed");
-    badge.className = "state-badge attack";
-    badge.textContent = "UNDER ATTACK";
-    $("verdict-kicker").textContent = "LIVE OODA RACE IN PROGRESS";
-    $("verdict-big").textContent = "Blue Swarm forking Firecracker VMs...";
-    $("verdict-sub").textContent = `Racing live ${b.opponent_mode === "railway" ? "Railway Cloud" : "Equal-Speed"} Red Team`;
-    $("inject-btn").classList.add("hidden");
+  // KPI strip (exact 4 figures)
+  const sealMs = b.sealed_at_ms || m.time_to_seal_ms || 0;
+  $("kpi-seal").textContent = sealMs ? fmtMs(sealMs) : b.status === "running" ? "Racing…" : "—";
+  $("kpi-seal-sub").textContent = `${m.vms_spawned || 0} / ${b.swarm_size + 1} Firecracker VMs`;
+
+  $("kpi-speedup").textContent = speedup >= 1 ? `${speedup.toFixed(1)}×` : b.status === "running" ? "…" : "—";
+  $("kpi-speedup-sub").textContent =
+    liveBlueAvg && liveRedAvg ? `${fmtMs(liveBlueAvg)} vs ${fmtMs(liveRedAvg)}` : "Blue vs. Red turn";
+
+  const blockedEx = (b.exploit_matrix || []).filter((e) => e.after === "BLOCKED").length;
+  const totalEx = (b.exploit_matrix || []).length || 4;
+  $("kpi-blocked").textContent = b.range_patched ? `${blockedEx} / ${totalEx}` : `0 / ${totalEx}`;
+  $("kpi-blocked-sub").textContent = `${m.tests_passed || 0}/${m.tests_total || 6} tests · ${m.bytes_exfiltrated || 0} B leaked`;
+
+  $("kpi-cost").textContent = m.blue_cost_usd ? `$${m.blue_cost_usd.toFixed(4)}` : b.status === "running" ? "…" : "$0.0000";
+  $("kpi-cost-sub").textContent = `${m.vms_cleaned || 0}/${m.vms_spawned || 0} VMs cleaned`;
+
+  // Stage HUD Pill
+  const pill = $("stage-status-pill");
+  if (!state.replaying) {
+    if (b.status === "sealed") {
+      pill.dataset.state = "sealed";
+      $("stage-status-text").textContent = `Sealed in ${fmtMs(sealMs)} · ${blockedEx}/${totalEx} Blocked`;
+      const blockedTurns = redTurns.filter((t) => t.outcome.startsWith("BLOCKED")).length;
+      $("stage-verdict-sub").textContent = `${b.scenario_name} · ${blockedTurns}/${redTurns.length} live attack turns stopped · 0 B leaked`;
+    } else {
+      pill.dataset.state = "running";
+      $("stage-status-text").textContent = `Live Race · ${b.scenario_name}`;
+      $("stage-verdict-sub").textContent = `${b.red_host} vs. ${m.vms_spawned || 1}/${b.swarm_size + 1} Firecracker VMs`;
+    }
   }
 
-  // Progress bars (compare average turn latency directly!)
-  const maxTurn = Math.max(liveRedAvg || 1500, liveBlueAvg || 300, 1);
-  $("rb-blue").style.width = `${Math.max(6, Math.round((liveBlueAvg / maxTurn) * 100))}%`;
-  $("rb-red").style.width = `${Math.max(8, Math.round((liveRedAvg / maxTurn) * 100))}%`;
-  $("rb-blue-val").textContent = fmtMs(liveBlueAvg);
-  $("rb-red-val").textContent = fmtMs(liveRedAvg);
+  // Controls
+  $("inject-btn").hidden = b.status !== "sealed";
+  setReplayEnabled(b.status === "sealed");
+  $("foot-red-host").textContent = b.red_host || "b3-cyber-redteam-production.up.railway.app";
 
-  $("squad-meta").textContent = `${doneAgents.length}/${b.swarm_size} verified · egress: deny`;
+  // 3D Stage sync
+  if (opts.resetScene) {
+    arena3d?.setScenario(b.nodes, b.edges, b.target_node, b.opponent_mode);
+  }
+  arena3d?.syncNodes(b.nodes, b.range_patched, b.status === "sealed");
+  arena3d?.syncSwarm(b.blue_agents, b.swarm_size);
 
-  renderTopology(b);
-  renderVmGrid(b.blue_agents);
+  // D3 OODA Timeline sync
+  if (!state.replaying) {
+    timelineD3?.render(b, null);
+    $("d3-clock-pill").textContent = fmtMs(m.wall_clock_ms || sealMs || 0);
+    $("d3-subtitle").textContent =
+      b.status === "sealed"
+        ? `B3IQ sealed at ${fmtMs(sealMs)} · Railway ${redTurns.length} turns across ${fmtMs(m.red_total_ms || m.wall_clock_ms)}`
+        : "Streaming real-time Firecracker & Railway telemetry…";
+  }
+
   renderExploits(b);
-  renderDiff(b.patch_diff);
+  renderDiff(b.patch_diff, b);
   renderInfra(b);
 }
 
+// ── Synchronized ¼× Slow-Motion Replay (Drives 3D Stage + D3 Playhead together!) ──
+function stopReplay() {
+  if (!state.replaying) return;
+  state.replaying = false;
+  cancelAnimationFrame(state.replayRaf);
+  $("replay-btn").classList.remove("active");
+  $("replay-btn-label").textContent = "Replay ¼×";
+  $("d3-replay-btn").textContent = "Replay ¼×";
+  if (state.battle) {
+    syncBattleUI(state.battle);
+  }
+}
+
+function startReplay() {
+  const b = state.battle;
+  if (!b || b.status !== "sealed") return;
+  if (state.replaying) {
+    stopReplay();
+    return;
+  }
+
+  state.replaying = true;
+  $("replay-btn").classList.add("active");
+  $("replay-btn-label").textContent = "Stop Replay";
+  $("d3-replay-btn").textContent = "Stop";
+  $("stage-status-pill").dataset.state = "replaying";
+
+  const m = b.metrics || {};
+  const bootMs = m.parent_boot_ms || 15;
+  const sealMs = b.sealed_at_ms || m.time_to_seal_ms || 560;
+
+  // Build exact chronological offsets matching D3 chart
+  let redCursor = 0;
+  const redEvents = (b.red_turns || []).map((t) => {
+    const start = Number.isFinite(t.started_offset_ms) ? t.started_offset_ms : redCursor;
+    const end = Number.isFinite(t.finished_offset_ms) ? t.finished_offset_ms : start + Math.max(250, t.total_turn_ms || 750);
+    redCursor = end + 15;
+    return { turn: t, start, end, fired: false };
+  });
+
+  let waveCursor = bootMs + 45;
+  const waveEvents = (b.waves || []).map((w) => {
+    const start = Number.isFinite(w.started_offset_ms) ? w.started_offset_ms : waveCursor;
+    const end = Number.isFinite(w.finished_offset_ms) ? w.finished_offset_ms : start + Math.max(40, w.fork_ms || 80);
+    waveCursor = end + 280;
+    return { wave: w, start, end };
+  });
+  const waveEndByNum = new Map(waveEvents.map((w) => [w.wave.wave, w.end]));
+
+  const agentEvents = (b.blue_agents || []).map((a, idx) => {
+    const start = Number.isFinite(a.started_offset_ms)
+      ? a.started_offset_ms
+      : (waveEndByNum.get(a.wave) ?? bootMs + 90 + (a.wave - 1) * 320) + (idx % 8) * 10;
+    const end = Number.isFinite(a.finished_offset_ms) ? a.finished_offset_ms : start + Math.max(40, a.duration_ms || 200);
+    return { agent: a, start, end };
+  });
+
+  const maxEnd = Math.max(
+    sealMs + 400,
+    m.wall_clock_ms || 0,
+    redEvents.reduce((a, r) => Math.max(a, r.end), 0),
+    agentEvents.reduce((a, x) => Math.max(a, x.end), 0),
+  );
+
+  // Reset 3D scene cleanly to t=0
+  arena3d?.setScenario(
+    b.nodes.map((n) => ({ ...n, state: "healthy" })),
+    b.edges,
+    b.target_node,
+    b.opponent_mode,
+  );
+  timelineD3?.render(b, 0);
+
+  const SLOW = 4; // ¼× speed just like B3IQ's LatencyRace.tsx!
+  const wallStart = performance.now();
+  let bootFired = false;
+  let sealFired = false;
+
+  const tick = (now) => {
+    if (!state.replaying) return;
+    const simMs = (now - wallStart) / SLOW;
+
+    $("d3-clock-pill").textContent = `${fmtMs(Math.min(simMs, maxEnd))} · ¼×`;
+    $("stage-status-text").textContent =
+      simMs >= sealMs ? `Replay ¼× · Sealed at ${fmtMs(sealMs)}` : `Replay ¼× · Racing (${fmtMs(simMs)})`;
+    timelineD3?.setPlayhead(simMs);
+
+    if (!bootFired && simMs >= bootMs) {
+      bootFired = true;
+      arena3d?.triggerParentBoot();
+    }
+
+    // Update live MicroVM swarm progress at simMs
+    const simAgents = agentEvents.map(({ agent, start, end }) => {
+      if (simMs < start) return { ...agent, status: "queued" };
+      if (simMs < end) return { ...agent, status: "running" };
+      return agent;
+    });
+    arena3d?.syncSwarm(simAgents, b.swarm_size);
+
+    // Update node states & seal shield
+    const sealedNow = simMs >= sealMs;
+    const simNodes = b.nodes.map((n) => {
+      if (sealedNow) return { ...n, state: "sealed" };
+      if (n.id === b.target_node && bootFired) return { ...n, state: "defending" };
+      return { ...n, state: "healthy" };
+    });
+    arena3d?.syncNodes(simNodes, sealedNow, false);
+
+    if (!sealFired && sealedNow) {
+      sealFired = true;
+      arena3d?.announceSeal(sealMs);
+    }
+
+    // Fire ballistic Railway attack arcs slightly before turn impact so the beam arrives right on time!
+    for (const ev of redEvents) {
+      const fireAt = Math.max(60, ev.end - 180);
+      if (!ev.fired && simMs >= fireAt) {
+        ev.fired = true;
+        arena3d?.fireAttackBeam(ev.turn.target_node, ev.turn.outcome, ev.turn.stage);
+      }
+    }
+
+    if (simMs >= maxEnd + 220) {
+      stopReplay();
+      return;
+    }
+    state.replayRaf = requestAnimationFrame(tick);
+  };
+
+  state.replayRaf = requestAnimationFrame(tick);
+}
+
+// ── Live API & SSE Wiring ───────────────────────────────────────────────────
 function connectSSE(battleId) {
-  if (state.es) state.es.close();
-  const es = new EventSource(`/api/battles/${encodeURIComponent(battleId)}/events`);
+  if (state.es) {
+    state.es.close();
+    state.es = null;
+  }
+  const es = new EventSource(`/api/battles/${battleId}/events`);
   state.es = es;
 
-  es.addEventListener("snapshot", (e) => {
-    const { battle } = JSON.parse(e.data);
-    syncBattleUI(battle);
+  es.addEventListener("snapshot", (ev) => {
+    const { battle } = JSON.parse(ev.data);
+    syncBattleUI(battle, { resetScene: true });
   });
 
-  es.addEventListener("parent_booted", (e) => {
-    const d = JSON.parse(e.data);
+  es.addEventListener("parent_booted", (ev) => {
+    const d = JSON.parse(ev.data);
+    arena3d?.triggerParentBoot();
+    addFeed("blue", `Parent MicroVM Booted`, fmtMs(d.boot_ms), "brand", `Snapshot core ready (egress: deny)`, d.sandbox_id);
     if (state.battle) {
-      state.battle.parent_sandbox_id = d.sandbox_id;
-      state.battle.metrics.parent_boot_ms = d.boot_ms;
-      state.battle.metrics.vms_spawned = Math.max(1, state.battle.metrics.vms_spawned);
       state.battle.nodes = d.nodes || state.battle.nodes;
+      state.battle.metrics.parent_boot_ms = d.boot_ms;
       syncBattleUI(state.battle);
     }
-    addFeed("blue", "Warm Firecracker parent booted", `${Math.round(d.boot_ms)}ms`, "blue", `Snapshot ${d.sandbox_id} isolated with egress: deny`);
   });
 
-  es.addEventListener("baseline_proved", (e) => {
-    const d = JSON.parse(e.data);
+  es.addEventListener("baseline_proved", (ev) => {
+    const d = JSON.parse(ev.data);
+    addFeed("blue", `Baseline Proved + Egress Locked`, "egress: deny", "brand", `Confirmed unpatched exploit & kernel RST (${d.egress_reason})`);
     if (state.battle) {
       state.battle.exploit_matrix = d.exploit_matrix;
       syncBattleUI(state.battle);
     }
-    addFeed("blue", "Baseline exploits reproduced in kernel", "3 VULN · RST OK", "blue", `Confirmed unpatched vulnerability + kernel egress: deny (${d.egress_reason})`);
   });
 
-  es.addEventListener("red_turn", (e) => {
-    const { turn, nodes } = JSON.parse(e.data);
-    if (state.battle) {
-      if (!state.battle.red_turns.find((t) => t.turn_index === turn.turn_index)) {
-        state.battle.red_turns.push(turn);
-      }
-      state.battle.red_region = turn.region;
-      state.battle.red_replica = turn.replica;
-      if (nodes) state.battle.nodes = nodes;
-      syncBattleUI(state.battle);
-    }
-    const blocked = turn.outcome.startsWith("BLOCKED");
+  es.addEventListener("wave_forked", (ev) => {
+    const d = JSON.parse(ev.data);
     addFeed(
-      blocked ? "green" : "red",
-      `Red Turn ${turn.turn_index} (${turn.stage.toUpperCase()}) · ${turn.cloud === "railway" ? "Railway" : "Local"}`,
-      `${turn.outcome} · ${fmtMs(turn.total_turn_ms)}`,
-      blocked ? "ok" : "bad",
-      `${turn.action} (LLM ${fmtMs(turn.llm_ms)} · WAN RTT ${fmtMs(turn.network_rtt_ms)})`,
-      turn.payload_preview,
+      "blue",
+      `COW Fork Wave ${d.wave} · ${d.count} Firecracker VMs`,
+      fmtMs(d.fork_ms),
+      "brand",
+      `Cloned ${d.count} isolated sandboxes from warm parent`,
+      (d.sandbox_ids || []).slice(0, 3).join(", "),
     );
-  });
-
-  es.addEventListener("wave_forked", (e) => {
-    const d = JSON.parse(e.data);
     if (state.battle) {
       state.battle.metrics.vms_spawned = d.vms_spawned || state.battle.metrics.vms_spawned + d.count;
-      syncBattleUI(state.battle);
-    }
-    addFeed("blue", `Blue Wave ${d.wave} COW-forked ${d.count} VMs`, `${Math.round(d.fork_ms)}ms`, "blue", `Parallel microVMs cloned from warm snapshot (${d.sandbox_ids[0]}...)`);
-  });
-
-  es.addEventListener("blue_agent", (e) => {
-    const { agent } = JSON.parse(e.data);
-    if (state.battle) {
-      state.battle.blue_agents[agent.index] = agent;
+      // Show wave shards erupting immediately!
+      for (const a of state.battle.blue_agents || []) {
+        if (a.wave === d.wave && a.status === "queued") a.status = "running";
+      }
       syncBattleUI(state.battle);
     }
   });
 
-  es.addEventListener("range_sealed", (e) => {
-    const d = JSON.parse(e.data);
+  es.addEventListener("blue_agent", (ev) => {
+    const { agent } = JSON.parse(ev.data);
+    if (!state.battle) return;
+    state.battle.blue_agents[agent.index] = agent;
+    arena3d?.syncSwarm(state.battle.blue_agents, state.battle.swarm_size);
+    timelineD3?.render(state.battle, null);
+  });
+
+  es.addEventListener("range_sealed", (ev) => {
+    const d = JSON.parse(ev.data);
+    arena3d?.announceSeal(d.time_to_seal_ms);
+    addFeed(
+      "seal",
+      `RANGE SEALED by ${d.winning_agent_id}`,
+      fmtMs(d.time_to_seal_ms),
+      "success",
+      `6/6 tests + 4/4 exploits blocked · live range hot-swapped`,
+      d.sandbox_id,
+    );
     if (state.battle) {
       state.battle.range_patched = true;
       state.battle.sealed_at_ms = d.time_to_seal_ms;
@@ -442,36 +501,78 @@ function connectSSE(battleId) {
       state.battle.nodes = d.nodes;
       syncBattleUI(state.battle);
     }
-    addFeed("green", `RANGE SEALED by ${d.winning_agent_id}`, `${fmtMs(d.time_to_seal_ms)}`, "ok", `Verified 6/6 tests + 4/4 exploits blocked in ${d.sandbox_id} — live target hot-swapped!`);
   });
 
-  es.addEventListener("inject_started", (e) => {
-    const d = JSON.parse(e.data);
-    addFeed("red", `Zero-Day Injection #${d.inject_index} fired`, d.target_node, "bad", `Dispatching live follow-up attack wave from ${d.red_host}`);
+  es.addEventListener("red_turn", (ev) => {
+    const { turn, nodes } = JSON.parse(ev.data);
+    arena3d?.fireAttackBeam(turn.target_node, turn.outcome, turn.stage);
+    const blocked = turn.outcome.startsWith("BLOCKED");
+    addFeed(
+      blocked ? "seal" : "red",
+      `Red Turn ${turn.turn_index} · ${turn.stage.toUpperCase()} (${turn.cloud})`,
+      `${turn.outcome.replaceAll("_", " ")} · ${fmtMs(turn.total_turn_ms)}`,
+      blocked ? "success" : "error",
+      `${turn.action} (LLM ${fmtMs(turn.llm_ms)} · WAN ${fmtMs(turn.network_rtt_ms)})`,
+      turn.payload_preview,
+    );
+    if (state.battle) {
+      state.battle.red_turns.push(turn);
+      state.battle.nodes = nodes || state.battle.nodes;
+      syncBattleUI(state.battle);
+    }
   });
 
-  es.addEventListener("inject_blocked", (e) => {
-    const d = JSON.parse(e.data);
-    addFeed("green", `Zero-Day #${d.inject_index} Neutralized`, `0 B · ${fmtMs(d.verify_ms)}`, "ok", `Confirmed sealed in Firecracker VM ${d.sandbox_id}`);
+  es.addEventListener("inject_started", (ev) => {
+    const d = JSON.parse(ev.data);
+    addFeed("red", `Zero-Day Wave #${d.inject_index} Launched`, d.target_node, "error", `Live attack fired from ${d.red_host}`);
   });
 
-  es.addEventListener("battle_done", (e) => {
-    const { battle } = JSON.parse(e.data);
+  es.addEventListener("inject_blocked", (ev) => {
+    const d = JSON.parse(ev.data);
+    arena3d?.fireAttackBeam(d.target_node, d.turn?.outcome || "BLOCKED_BY_PATCH", "escalate");
+    addFeed(
+      "seal",
+      `Zero-Day #${d.inject_index} Deflected`,
+      `${fmtMs(d.verify_ms)} VM verify`,
+      "success",
+      `Blocked on ${d.target_node} · verified in fresh Firecracker VM`,
+      d.sandbox_id,
+    );
+  });
+
+  es.addEventListener("battle_done", (ev) => {
+    const { battle } = JSON.parse(ev.data);
     syncBattleUI(battle);
-    $("launch-btn").disabled = false;
-    void loadHistory();
+    setLaunchBusy(false);
     es.close();
+    state.es = null;
+    void refreshHealth();
+    void refreshHistory(battle.id);
   });
 
-  es.addEventListener("error", () => {
-    $("launch-btn").disabled = false;
+  es.addEventListener("error", (ev) => {
+    if (ev.data) {
+      const d = JSON.parse(ev.data);
+      addFeed("red", "Battle Error", "ERROR", "error", d.message || "Unexpected error");
+      setLaunchBusy(false);
+    }
   });
 }
 
+function setLaunchBusy(busy) {
+  const btn = $("launch-btn");
+  btn.disabled = busy;
+  $("launch-btn-label").textContent = busy ? "Battle Live…" : "Launch Live Battle";
+}
+
 async function launchBattle() {
-  $("launch-btn").disabled = true;
+  stopReplay();
+  setLaunchBusy(true);
   state.feedItems = [];
   renderFeed();
+  $("inject-btn").hidden = true;
+  setReplayEnabled(false);
+
   try {
     const resp = await fetch("/api/battles", {
       method: "POST",
@@ -483,151 +584,256 @@ async function launchBattle() {
       }),
     });
     const data = await resp.json();
-    if (data.ok && data.battle) {
-      syncBattleUI(data.battle);
-      connectSSE(data.battle.id);
-    } else {
-      $("launch-btn").disabled = false;
-    }
-  } catch {
-    $("launch-btn").disabled = false;
+    if (!resp.ok || !data.battle) throw new Error(data.error || "Failed to start battle");
+    syncBattleUI(data.battle, { resetScene: true });
+    connectSSE(data.battle.id);
+  } catch (err) {
+    addFeed("red", "Launch Failed", "ERROR", "error", err instanceof Error ? err.message : String(err));
+    setLaunchBusy(false);
   }
 }
 
-async function injectZeroDay(nodeId) {
-  if (!state.battle) return;
-  $("inject-btn").disabled = true;
-  addFeed("red", `Injecting live Zero-Day wave`, nodeId || state.battle.target_node, "bad", "Firing live external attack turn against sealed range...");
+async function injectZeroDay(targetNode) {
+  if (!state.battle || state.battle.status !== "sealed") return;
+  const btn = $("inject-btn");
+  btn.disabled = true;
+  const labelSpan = btn.querySelector("span");
+  if (labelSpan) labelSpan.textContent = "Firing…";
   try {
-    const resp = await fetch(`/api/battles/${encodeURIComponent(state.battle.id)}/inject`, {
+    const resp = await fetch(`/api/battles/${state.battle.id}/inject`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ target_node: nodeId || state.battle.target_node }),
+      body: JSON.stringify({ target_node: targetNode || state.battle.target_node }),
     });
     const data = await resp.json();
-    if (data.ok && data.battle) {
+    if (data.battle) {
       const latestTurn = data.battle.red_turns[data.battle.red_turns.length - 1];
       if (latestTurn) {
-        addFeed("green", `Follow-up attack BLOCKED (${latestTurn.outcome})`, fmtMs(latestTurn.total_turn_ms), "ok", `${latestTurn.action} — neutralized with 0 B leaked`, latestTurn.payload_preview);
+        arena3d?.fireAttackBeam(latestTurn.target_node, latestTurn.outcome, latestTurn.stage);
+        addFeed(
+          "seal",
+          `Zero-Day #${data.battle.inject_count} Stopped (${latestTurn.target_node})`,
+          `${latestTurn.outcome.replaceAll("_", " ")} · ${fmtMs(latestTurn.total_turn_ms)}`,
+          "success",
+          `${latestTurn.action} · live Railway probe blocked`,
+          latestTurn.payload_preview,
+        );
       }
       syncBattleUI(data.battle);
     }
   } finally {
-    $("inject-btn").disabled = false;
+    btn.disabled = false;
+    if (labelSpan) labelSpan.textContent = "Inject Zero-Day";
+    void refreshHealth();
   }
 }
 
-async function loadHealth() {
+async function refreshHealth() {
   try {
     const r = await fetch("/healthz");
     const h = await r.json();
-    const rt = h.redteam_live ? `Railway Red Live` : h.demo_mode ? "Demo Mode" : "Fair Fight Ready";
-    $("health-text").textContent = `${rt} · ${h.active_vms} active VMs`;
+    const pill = $("health-pill");
+    if (h.demo_mode) {
+      pill.dataset.tone = "warning";
+      $("health-text").textContent = `Demo · ${h.active_vms} VMs`;
+    } else if (h.redteam_live) {
+      pill.dataset.tone = "live";
+      $("health-text").textContent = `Railway live · ${h.active_vms} VMs`;
+    } else {
+      pill.dataset.tone = "warning";
+      $("health-text").textContent = `B3IQ live · ${h.active_vms} VMs`;
+    }
   } catch {
+    $("health-pill").dataset.tone = "error";
     $("health-text").textContent = "Offline";
   }
 }
 
-async function loadHistory() {
+async function refreshHistory(selectId = "") {
   try {
     const r = await fetch("/api/battles");
     const d = await r.json();
     const sel = $("history-select");
-    const cur = sel.value;
-    sel.innerHTML = `<option value="">History (${(d.battles || []).length})</option>` +
-      (d.battles || [])
-        .map((b) => `<option value="${b.id}">${esc(b.scenario_name)} · ${b.swarm_size} VMs (${b.status})</option>`)
+    const battles = d.battles || [];
+    sel.innerHTML =
+      `<option value="">Runs (${battles.length})</option>` +
+      battles
+        .map((b) => {
+          const seal = b.sealed_at_ms ? fmtMs(b.sealed_at_ms) : b.status;
+          return `<option value="${b.id}">${esc(b.scenario_name)} · ${b.swarm_size} VMs · ${seal}</option>`;
+        })
         .join("");
-    if (cur) sel.value = cur;
-    return d.battles || [];
+    if (selectId) sel.value = selectId;
+    return battles;
   } catch {
     return [];
   }
 }
 
-async function init() {
-  const metaResp = await fetch("/api/meta");
-  state.meta = await metaResp.json();
-  renderScenarios();
-  await loadHealth();
+function switchTab(tabId) {
+  state.activeTab = tabId;
+  document.querySelectorAll("#proof-tabs button").forEach((btn) => {
+    const active = btn.dataset.tab === tabId;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", String(active));
+  });
+  ["exploits", "diff", "log", "infra"].forEach((id) => {
+    $(`pane-${id}`).hidden = id !== tabId;
+  });
+}
 
-  const battles = await loadHistory();
-  if (battles.length > 0) {
-    const latest = battles[0];
-    state.selectedScenarioId = latest.scenario_id;
-    renderScenarios();
-    syncBattleUI(latest);
-    state.feedItems = (latest.red_turns || []).map((t) => ({
-      kind: t.outcome.startsWith("BLOCKED") ? "green" : "red",
-      title: `Red Turn ${t.turn_index} (${t.stage.toUpperCase()}) · ${t.cloud === "railway" ? "Railway" : "Local"}`,
-      tag: `${t.outcome} · ${fmtMs(t.total_turn_ms)}`,
-      tagCls: t.outcome.startsWith("BLOCKED") ? "ok" : "bad",
-      sub: `${t.action} (LLM ${fmtMs(t.llm_ms)})`,
-      code: t.payload_preview,
-    })).reverse();
-    if (latest.winning_agent_id) {
-      state.feedItems.unshift({
-        kind: "green",
-        title: `RANGE SEALED by ${latest.winning_agent_id}`,
-        tag: fmtMs(latest.sealed_at_ms),
-        tagCls: "ok",
-        sub: latest.metrics.verdict_headline,
-        code: "",
-      });
-    }
-    renderFeed();
-  } else {
-    const sc = state.meta.scenarios[0];
-    renderTopology({
-      nodes: sc.nodes.map((n) => ({ ...n, state: "healthy" })),
-      edges: sc.edges,
-      target_node: sc.target_node,
-      red_turns: [],
-      blue_agents: [],
-      status: "standby",
-      opponent_mode: state.opponentMode,
-    });
-  }
-
-  $("opponent-seg").querySelectorAll(".seg-btn").forEach((btn) => {
+function initControls() {
+  // Opponent segmented control
+  $("opponent-seg").querySelectorAll("button").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.opponentMode = btn.dataset.opponent;
-      $("opponent-seg").querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      $("opponent-seg").querySelectorAll("button").forEach((b) => {
+        const on = b === btn;
+        b.classList.toggle("active", on);
+        b.setAttribute("aria-pressed", String(on));
+      });
+      arena3d?.setOpponentMode(state.opponentMode);
+      if (!state.battle || state.battle.status !== "running") {
+        const oppLabel = state.opponentMode === "fair_fight" ? "Fair Fight Local Red" : "External Railway Cloud";
+        if (!state.battle) {
+          $("stage-verdict-sub").textContent = `${oppLabel} vs. ${state.swarmSize + 1} Firecracker microVMs`;
+        }
+      }
     });
   });
 
-  $("scale-seg").querySelectorAll(".seg-btn").forEach((btn) => {
+  // Scale segmented control
+  $("scale-seg").querySelectorAll("button").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.swarmSize = Number(btn.dataset.scale);
-      $("scale-seg").querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      $("scale-seg").querySelectorAll("button").forEach((b) => {
+        const on = b === btn;
+        b.classList.toggle("active", on);
+        b.setAttribute("aria-pressed", String(on));
+      });
+      if (!state.battle) {
+        $("kpi-seal-sub").textContent = `${state.swarmSize + 1} Firecracker VMs`;
+        const oppLabel = state.opponentMode === "fair_fight" ? "Fair Fight Local Red" : "External Railway Cloud";
+        $("stage-verdict-sub").textContent = `${oppLabel} vs. ${state.swarmSize + 1} Firecracker microVMs`;
+      }
     });
   });
 
   $("launch-btn").addEventListener("click", () => void launchBattle());
   $("inject-btn").addEventListener("click", () => void injectZeroDay());
+  $("replay-btn").addEventListener("click", () => startReplay());
+  $("d3-replay-btn").addEventListener("click", () => startReplay());
+  $("reset-cam-btn").addEventListener("click", () => arena3d?.resetCamera());
+
   $("history-select").addEventListener("change", async (e) => {
     const id = e.target.value;
     if (!id) return;
-    const r = await fetch(`/api/battles/${encodeURIComponent(id)}`);
+    stopReplay();
+    const r = await fetch(`/api/battles/${id}`);
     const d = await r.json();
-    if (d.ok && d.battle) syncBattleUI(d.battle);
+    if (d.battle) {
+      state.selectedScenarioId = d.battle.scenario_id;
+      renderScenarios();
+      state.feedItems = (d.battle.red_turns || [])
+        .map((t) => ({
+          kind: t.outcome.startsWith("BLOCKED") ? "seal" : "red",
+          title: `Red Turn ${t.turn_index} · ${t.stage.toUpperCase()} (${t.cloud})`,
+          tag: `${t.outcome.replaceAll("_", " ")} · ${fmtMs(t.total_turn_ms)}`,
+          tone: t.outcome.startsWith("BLOCKED") ? "success" : "error",
+          sub: t.action,
+          code: t.payload_preview,
+        }))
+        .reverse();
+      renderFeed();
+      syncBattleUI(d.battle, { resetScene: true });
+    }
+  });
+
+  $("proof-tabs").querySelectorAll("button").forEach((btn) => {
+    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
   });
 
   $("copy-diff-btn").addEventListener("click", async () => {
     if (!state.battle?.patch_diff) return;
     await navigator.clipboard.writeText(state.battle.patch_diff).catch(() => {});
     $("copy-diff-btn").textContent = "Copied";
-    setTimeout(() => { $("copy-diff-btn").textContent = "Copy Diff"; }, 1400);
+    setTimeout(() => ($("copy-diff-btn").textContent = "Copy Diff"), 1400);
   });
 
+  // Light / Dark theme toggle (syncs CSS + 3D studio + D3 palette!)
   $("theme-btn").addEventListener("click", () => {
-    const cur = document.documentElement.getAttribute("data-theme") || "dark";
-    const next = cur === "dark" ? "light" : "dark";
-    document.documentElement.setAttribute("data-theme", next);
-    $("theme-btn").textContent = next === "dark" ? "☀" : "☾";
+    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    try {
+      localStorage.setItem("color-scheme", next);
+    } catch (_) {}
+    const meta = document.querySelector('meta[name="color-scheme"]');
+    if (meta) meta.content = next;
+    arena3d?.setTheme(next === "dark");
+    if (state.battle) timelineD3?.render(state.battle, null);
+    else timelineD3?.renderEmpty();
   });
-
-  setInterval(() => void loadHealth(), 15000);
 }
 
-void init();
+async function boot() {
+  initControls();
+
+  // Initialize 3D Architectural Cyber Range
+  const tt = $("arena-tooltip");
+  arena3d = new CyberArena3D($("arena-canvas"), $("arena-labels"), {
+    onHoverNode: (node, px, py, canInject) => {
+      if (!node) {
+        tt.hidden = true;
+        return;
+      }
+      tt.hidden = false;
+      const stateTxt = (node.state || "healthy").toUpperCase();
+      tt.innerHTML = `
+        <div class="ca-tt-title">${esc(node.label)}</div>
+        <div class="ca-tt-sub">${esc(node.sub)} · ${esc(stateTxt)}</div>
+        ${canInject ? `<div class="ca-tt-cta">Click to inject live Zero-Day wave →</div>` : ""}
+      `;
+      const wrap = $("stage-wrap");
+      const left = Math.min(wrap.clientWidth - 230, Math.max(12, px + 16));
+      const top = Math.min(wrap.clientHeight - 92, Math.max(12, py - 24));
+      tt.style.left = `${left}px`;
+      tt.style.top = `${top}px`;
+    },
+    onRackClick: (nodeId) => {
+      void injectZeroDay(nodeId);
+    },
+  });
+
+  // Initialize D3 OODA Timeline
+  timelineD3 = new OodaTimelineD3($("ooda-chart"), $("d3-tooltip"));
+
+  // Fetch metadata & health
+  const metaRes = await fetch("/api/meta");
+  state.meta = await metaRes.json();
+  renderScenarios();
+  loadScenarioStandby(state.selectedScenarioId);
+
+  await refreshHealth();
+  const past = await refreshHistory();
+  // Auto-load the latest completed battle if present so returning visitors immediately see real measured 3D + D3 state!
+  if (past.length > 0 && past[0].status === "sealed") {
+    const latest = past[0];
+    $("history-select").value = latest.id;
+    state.selectedScenarioId = latest.scenario_id;
+    renderScenarios();
+    state.feedItems = (latest.red_turns || [])
+      .map((t) => ({
+        kind: t.outcome.startsWith("BLOCKED") ? "seal" : "red",
+        title: `Red Turn ${t.turn_index} · ${t.stage.toUpperCase()} (${t.cloud})`,
+        tag: `${t.outcome.replaceAll("_", " ")} · ${fmtMs(t.total_turn_ms)}`,
+        tone: t.outcome.startsWith("BLOCKED") ? "success" : "error",
+        sub: t.action,
+        code: t.payload_preview,
+      }))
+      .reverse();
+    renderFeed();
+    syncBattleUI(latest, { resetScene: true });
+  }
+}
+
+void boot();

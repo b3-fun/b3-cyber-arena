@@ -56,6 +56,8 @@ export interface RedTurnRecord {
   est_cost_usd: number;
   digest: string;
   timestamp: string;
+  started_offset_ms?: number;
+  finished_offset_ms?: number;
 }
 
 export interface BlueAgentRecord {
@@ -75,6 +77,8 @@ export interface BlueAgentRecord {
   egress_rst_verified: boolean;
   prompt_tokens: number;
   completion_tokens: number;
+  started_offset_ms?: number;
+  finished_offset_ms?: number;
 }
 
 export interface WaveReceipt {
@@ -84,6 +88,8 @@ export interface WaveReceipt {
   server_timing: ServerTimingPhase[];
   sandbox_ids: string[];
   cleaned: number;
+  started_offset_ms?: number;
+  finished_offset_ms?: number;
 }
 
 export interface BattleMetrics {

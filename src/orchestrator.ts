@@ -470,7 +470,7 @@ export class CyberArenaOrchestrator {
 
     // Launch BOTH Red Team (External Railway Cloud or Fair Fight) and Blue Team (B3IQ 25/41-VM COW Swarm)
     // genuinely in parallel so they race live against the same synthetic range state!
-    const redPromise = this.#runRedTeamLoop(battle, scenario);
+    const redPromise = this.#runRedTeamLoop(battle, scenario, battleStart);
     const bluePromise = this.#runBlueSwarmLive(battle, scenario, roster, battleStart);
 
     await Promise.all([redPromise, bluePromise]);
@@ -519,7 +519,7 @@ export class CyberArenaOrchestrator {
     this.#emit(battle.id, "battle_done", { battle });
   }
 
-  async #runRedTeamLoop(battle: BattleRecord, scenario: ScenarioSpec): Promise<void> {
+  async #runRedTeamLoop(battle: BattleRecord, scenario: ScenarioSpec, battleStart: number): Promise<void> {
     const stages: Array<{ stage: KillStage; node: string }> = [
       { stage: "recon", node: "edge-gw" },
       { stage: "foothold", node: scenario.target_node },
@@ -535,7 +535,10 @@ export class CyberArenaOrchestrator {
         topo.state = "probed";
       }
 
+      const turnStartOffset = roundMs(performance.now() - battleStart);
       const turn = await this.#runSingleRedTurn(battle, scenario, stage, i + 1, node);
+      turn.started_offset_ms = turnStartOffset;
+      turn.finished_offset_ms = roundMs(performance.now() - battleStart);
       battle.red_turns.push(turn);
       if (turn.replica && turn.replica !== "connecting") {
         battle.red_replica = turn.replica;
@@ -814,11 +817,13 @@ export class CyberArenaOrchestrator {
         const waveNum = wIdx + 1;
 
         // COW fork wave from warm parent snapshot (guaranteed cleanup in finally)
+        const waveStartOffset = roundMs(performance.now() - battleStart);
         const forkRes = await this.#forkWithAdaptiveFallback(parent.id, waveSlots.length, {
           app: "cyber-arena",
           battle_id: battle.id,
           wave: String(waveNum),
         });
+        const waveForkEndOffset = roundMs(performance.now() - battleStart);
         waveForkDurations.push(forkRes.duration_ms);
         const childIds = forkRes.sandboxes.map((s) => s.id);
         for (const cid of childIds) this.#trackVm(cid);
@@ -832,6 +837,8 @@ export class CyberArenaOrchestrator {
           server_timing: forkRes.server_timing,
           sandbox_ids: childIds,
           cleaned: 0,
+          started_offset_ms: waveStartOffset,
+          finished_offset_ms: waveForkEndOffset,
         };
         battle.waves.push(receipt);
 
@@ -853,6 +860,7 @@ export class CyberArenaOrchestrator {
               agentRec.wave = waveNum;
               agentRec.status = "running";
               const aStart = performance.now();
+              agentRec.started_offset_ms = roundMs(aStart - battleStart);
 
               // Co-located fast inference call (16-wide concurrency pool)
               const llm = await inferSem.run(() =>
@@ -929,6 +937,7 @@ export class CyberArenaOrchestrator {
               }
 
               agentRec.duration_ms = roundMs(performance.now() - aStart);
+              agentRec.finished_offset_ms = roundMs(performance.now() - battleStart);
               agentRec.action = llmAction;
               agentRec.tests_passed = testsOk ? 6 : 0;
               agentRec.tests_total = 6;
@@ -1061,6 +1070,7 @@ export class CyberArenaOrchestrator {
     // Run short deterministic demo race
     const redTask = (async () => {
       for (let i = 0; i < stages.length; i++) {
+        const turnStartOffset = roundMs(performance.now() - battleStart);
         await sleep(stages[i].ms);
         const st = stages[i];
         const outcome: RedTurnRecord["outcome"] =
@@ -1093,6 +1103,8 @@ export class CyberArenaOrchestrator {
           est_cost_usd: 0.00022,
           digest: crypto.randomBytes(6).toString("hex"),
           timestamp: new Date().toISOString(),
+          started_offset_ms: turnStartOffset,
+          finished_offset_ms: roundMs(performance.now() - battleStart),
         };
         battle.red_turns.push(turn);
         const topo = battle.nodes.find((n) => n.id === st.node);
@@ -1104,6 +1116,7 @@ export class CyberArenaOrchestrator {
     const blueTask = (async () => {
       const waveCount = Math.ceil(roster.length / 8);
       for (let w = 1; w <= waveCount; w++) {
+        const waveStartOffset = roundMs(performance.now() - battleStart);
         await sleep(220);
         const waveSlots = roster.slice((w - 1) * 8, w * 8);
         const ids = waveSlots.map((s) => `sbx_demo_w${w}_${s.id}`);
@@ -1115,6 +1128,8 @@ export class CyberArenaOrchestrator {
           server_timing: [{ name: "cow_fork", dur_ms: 64.2 }],
           sandbox_ids: ids,
           cleaned: ids.length,
+          started_offset_ms: waveStartOffset,
+          finished_offset_ms: roundMs(performance.now() - battleStart),
         });
         this.#emit(battle.id, "wave_forked", { wave: w, count: ids.length, fork_ms: 64.2, sandbox_ids: ids });
 
@@ -1125,6 +1140,8 @@ export class CyberArenaOrchestrator {
           a.status = "verified";
           a.action = `${s.role} proved patch + egress RST`;
           a.duration_ms = 245 + j * 14;
+          a.started_offset_ms = waveStartOffset + 64;
+          a.finished_offset_ms = roundMs(performance.now() - battleStart);
           a.tests_passed = 6;
           a.exploits_blocked = 4;
           a.egress_rst_verified = true;
