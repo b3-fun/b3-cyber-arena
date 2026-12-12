@@ -764,7 +764,10 @@ function switchTab(tabId) {
 
 function openGuide() {
   const dlg = $("guide-modal");
-  if (!dlg.open) dlg.showModal();
+  if (!dlg.open) {
+    dlg.showModal();
+    dlg.focus({ preventScroll: true });
+  }
 }
 
 function closeGuide(markSeen = true) {

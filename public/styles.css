@@ -704,6 +704,10 @@ html[data-theme="dark"] .ca-vm-pip[data-state="verified"] {
   color: var(--app-ptext);
 }
 
+.b3-dialog:focus {
+  outline: none;
+}
+
 /* One backdrop: 10% ink wash under 6px blur (45% black in dark) */
 .b3-dialog::backdrop {
   background: rgb(20 20 24 / 0.12);

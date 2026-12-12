@@ -319,7 +319,7 @@ export class CyberArena3D {
     this.floorPulses = [];
 
     // Smooth camera orbit (tuned cleanly inside the 2-column stage frame!)
-    this.defaultCam = { theta: -0.04, phi: 1.06, radius: 13.8, targetX: -0.55, targetY: 0.95, targetZ: 0.05 };
+    this.defaultCam = { theta: -0.04, phi: 1.07, radius: 14.9, targetX: -0.35, targetY: 0.95, targetZ: 0.05 };
     this.camCur = { ...this.defaultCam };
     this.camGoal = { ...this.defaultCam };
     this.pointerNorm = { x: 0, y: 0 };
@@ -1353,25 +1353,25 @@ export class CyberArena3D {
       }
 
       // Top-right: 25 Firecracker COW VMs
-      const pSwarm = this.#project(new THREE.Vector3(DOME_CENTER.x + 1.55, 1.85, -0.85));
+      const pSwarm = this.#project(new THREE.Vector3(DOME_CENTER.x + 1.45, 1.85, -0.85));
       if (pSwarm) {
-        const elbow = { x: pSwarm.x + 68, y: pSwarm.y - 68 };
-        const end = { x: elbow.x + 34, y: elbow.y };
+        const elbow = { x: Math.min(pSwarm.x + 36, this.width - 210), y: Math.max(36, pSwarm.y - 54) };
+        const end = { x: Math.min(elbow.x + 18, this.width - 190), y: elbow.y };
         drawLeader(pSwarm, elbow, end);
         this.lblSwarm.style.opacity = "1";
-        this.lblSwarm.style.transform = `translate(${(end.x + 10).toFixed(1)}px, ${end.y.toFixed(1)}px) translate(0, -50%)`;
+        this.lblSwarm.style.transform = `translate(${(end.x + 8).toFixed(1)}px, ${end.y.toFixed(1)}px) translate(0, -50%)`;
         this.lblSwarm.textContent = `${this.swarmSize + 1} Firecracker COW VMs`;
       }
 
       // Bottom-right: Sealed in 586ms
-      const pSeal = this.#project(new THREE.Vector3(DOME_CENTER.x + 2.35, 0.72, 1.3));
+      const pSeal = this.#project(new THREE.Vector3(DOME_CENTER.x + 2.1, 0.72, 1.2));
       if (pSeal && this.sealed && this.sealMs) {
-        const elbow = { x: pSeal.x + 56, y: pSeal.y + 44 };
-        const end = { x: elbow.x + 26, y: elbow.y };
+        const elbow = { x: Math.min(pSeal.x + 32, this.width - 178), y: Math.min(this.height - 28, pSeal.y + 38) };
+        const end = { x: Math.min(elbow.x + 16, this.width - 160), y: elbow.y };
         drawLeader(pSeal, elbow, end);
         const txt = this.sealMs >= 1000 ? `${(this.sealMs / 1000).toFixed(2)}s` : `${Math.round(this.sealMs)}ms`;
         this.lblSealed.style.opacity = "1";
-        this.lblSealed.style.transform = `translate(${(end.x + 10).toFixed(1)}px, ${end.y.toFixed(1)}px) translate(0, -50%)`;
+        this.lblSealed.style.transform = `translate(${(end.x + 8).toFixed(1)}px, ${end.y.toFixed(1)}px) translate(0, -50%)`;
         this.lblSealed.innerHTML = `<span>Sealed in</span><span class="leader-badge-green">${txt}</span>`;
       } else {
         this.lblSealed.style.opacity = "0";
