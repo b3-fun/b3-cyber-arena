@@ -170,9 +170,10 @@ export class OodaTimelineD3 {
       .on("mousemove", (ev) => this.#moveTooltip(ev))
       .on("mouseleave", () => this.#hideTooltip());
 
-    // 3. Precision Vertical Cobalt Firecracker MicroVM Completion Ticks (Concept A signature barcode!)
+    // 3. Precision Vertical Cobalt Firecracker MicroVM Completion Ticks (Concept A signature!)
     const totalSlots = Math.max(24, data.agents.length);
     const slotStep = (width - 8) / totalSlots;
+    const sealX = data.sealMs ? Math.max(12, Math.min(width - 12, x(data.sealMs))) : -1;
 
     svg
       .selectAll("rect.vm-tick")
@@ -180,16 +181,14 @@ export class OodaTimelineD3 {
       .join("rect")
       .attr("class", "vm-tick")
       .attr("x", (d, i) => 4 + i * slotStep + slotStep * 0.3)
-      .attr("y", (d) => (d.status === "winner" ? 40 : 43))
-      .attr("width", (d) => (d.status === "winner" ? 3 : 2))
-      .attr("height", (d) => (d.status === "winner" ? 17 : 13))
-      .attr("rx", 1)
+      .attr("y", 43)
+      .attr("width", 2.2)
+      .attr("height", 13)
+      .attr("rx", 1.1)
       .attr("fill", (d) =>
-        d.status === "winner"
-          ? tk.emerald
-          : d.status === "verified" || d.status === "running"
-            ? tk.cobalt
-            : tk.cobaltSoft,
+        d.status === "verified" || d.status === "winner" || d.status === "running"
+          ? tk.cobalt
+          : tk.cobaltSoft,
       )
       .style("cursor", "pointer")
       .on("mouseenter", (ev, d) =>
@@ -204,7 +203,7 @@ export class OodaTimelineD3 {
 
     // 4. Razor-Sharp Vertical Emerald SEALED Line + Top Mono Label (Concept A & B!)
     if (data.sealMs && data.sealMs > 0) {
-      const sx = Math.max(12, Math.min(width - 12, x(data.sealMs)));
+      const sx = sealX;
       svg
         .append("line")
         .attr("x1", sx)

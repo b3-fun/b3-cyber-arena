@@ -124,16 +124,16 @@ function buildDarkStudioEnvironment() {
     envScene.add(mesh);
   };
 
-  // Cool studio top strip softboxes (crisp titanium specular streaks)
-  mkPanel(0xdce8ff, 3.2, 14, 2.6, [0, 10, 2]);
-  mkPanel(0x5288ff, 2.6, 10, 3.5, [-9, 5, -5]);
-  mkPanel(0x28d682, 1.9, 8, 3.5, [10, 4, -3]);
-  mkPanel(0xff5268, 1.5, 5, 4.0, [-11, 3, 5]);
-  mkPanel(0x8aa8e6, 1.1, 14, 3.0, [0, 2, 11]);
+  // Cool studio top strip softboxes (crisp titanium specular streaks + subtle obelisk catchlight)
+  mkPanel(0xe6f0ff, 3.8, 16, 3.2, [0, 10, 2]);
+  mkPanel(0x6398ff, 3.0, 11, 4.0, [-9, 5, -5]);
+  mkPanel(0x2ce08a, 2.2, 9, 4.0, [10, 4, -3]);
+  mkPanel(0xff5a70, 1.8, 6, 4.5, [-11, 3.5, 5]);
+  mkPanel(0xb8cfff, 2.0, 14, 3.8, [-3, 3.5, 11]);
   return envScene;
 }
 
-// Custom GLSL Optical Fresnel + Procedural Hex Lattice (Dark) + Live Caustic Impact Ripple Shader!
+// Custom GLSL Optical Fresnel + Pole-Free Procedural Hex Lattice (Dark) + Live Caustic Impact Ripple Shader!
 function makeFresnelDomeShader(isDark) {
   return new THREE.ShaderMaterial({
     transparent: true,
@@ -171,7 +171,6 @@ function makeFresnelDomeShader(isDark) {
       varying vec3 vWorldNormal;
       varying vec3 vLocalPos;
 
-      // Clean procedural hexagonal grid distance in spherical UV space
       float hexGrid(vec2 p) {
         p *= vec2(1.0, 1.1547);
         vec2 r = vec2(1.0, 1.73205);
@@ -180,54 +179,57 @@ function makeFresnelDomeShader(isDark) {
         vec2 b = mod(p - h, r) - h;
         vec2 gv = dot(a, a) < dot(b, b) ? a : b;
         float d = max(abs(gv.x), dot(abs(gv), normalize(r)));
-        return smoothstep(0.455, 0.495, d);
+        return smoothstep(0.452, 0.494, d);
       }
 
       void main() {
         vec3 N = normalize(vWorldNormal);
         vec3 V = normalize(cameraPosition - vWorldPos);
         float ndotv = clamp(dot(N, V), 0.0, 1.0);
-        float fresnel = pow(1.0 - ndotv, 2.75);
-        float rimSharp = pow(1.0 - ndotv, 5.0);
+        float fresnel = pow(1.0 - ndotv, 2.65);
+        float rimSharp = pow(1.0 - ndotv, 5.2);
 
         // Cobalt left-to-top transitioning to sealed Emerald on the right horizon (Concept A & B!)
-        float grad = smoothstep(-2.4, 2.6, vLocalPos.x) * (0.35 + 0.65 * uSealed);
-        vec3 cobalt = vec3(0.18, 0.44, 1.0);
-        vec3 emerald = vec3(0.05, 0.85, 0.48);
+        float grad = smoothstep(-2.4, 2.5, vLocalPos.x) * (0.35 + 0.65 * uSealed);
+        vec3 cobalt = vec3(0.16, 0.45, 1.0);
+        vec3 emerald = vec3(0.06, 0.86, 0.50);
         vec3 rimColor = mix(cobalt, emerald, grad);
 
-        // Spherical hex coordinates for Dark Mode Obsidian Observatory lattice
+        // Pole-free triplanar-blended procedural hexagonal lattice for Dark Mode!
         vec3 dir = normalize(vLocalPos + vec3(0.0, 0.001, 0.0));
-        float lon = atan(dir.z, dir.x);
-        float lat = asin(clamp(dir.y, -1.0, 1.0));
-        vec2 hexUv = vec2(lon * 4.4, lat * 4.4) + vec2(uTime * 0.04, 0.0);
-        float hexEdge = hexGrid(hexUv) * smoothstep(0.03, 0.25, dir.y);
+        vec3 blend = pow(abs(dir), vec3(4.0));
+        blend /= (blend.x + blend.y + blend.z + 0.0001);
+        float hXY = hexGrid(vLocalPos.xy * 1.45 + vec2(uTime * 0.03, 0.0));
+        float hZY = hexGrid(vLocalPos.zy * 1.45 + vec2(uTime * 0.03, 0.0));
+        float hXZ = hexGrid(vLocalPos.xz * 1.45 + vec2(uTime * 0.02, 0.0));
+        float hexEdge = (hXY * blend.z + hZY * blend.x + hXZ * blend.y) * smoothstep(0.04, 0.22, dir.y);
 
         // Live caustic impact shockwave centered at exact laser strike point
         float impDist = length(vWorldPos - uImpactPos);
-        float impGlow = exp(-impDist * 2.1) * uImpactStrength;
-        float waveR = mod(uImpactAge * 2.2, 2.8);
-        float waveRing = exp(-pow((impDist - waveR) * 5.2, 2.0)) * exp(-waveR * 0.85) * uImpactStrength;
-        float innerRing = exp(-pow((impDist - 0.34) * 14.0, 2.0)) * uImpactStrength;
-        vec3 causticCol = mix(vec3(1.0, 0.42, 0.48), vec3(1.0, 0.94, 0.92), exp(-impDist * 3.8));
+        float impGlow = exp(-impDist * 2.5) * uImpactStrength;
+        float waveR = mod(uImpactAge * 2.0, 2.6);
+        float waveRing = exp(-pow((impDist - waveR) * 5.6, 2.0)) * exp(-waveR * 0.9) * uImpactStrength;
+        float innerRing = exp(-pow((impDist - 0.36) * 14.5, 2.0)) * uImpactStrength;
+        float outerRing = exp(-pow((impDist - 0.62) * 11.0, 2.0)) * uImpactStrength * 0.55;
+        vec3 causticCol = mix(vec3(1.0, 0.36, 0.46), vec3(1.0, 0.92, 0.90), exp(-impDist * 4.5));
 
-        // Base color + alpha art-directed per theme
-        vec3 lightCol = mix(rimColor, vec3(0.95, 0.98, 1.0), 0.25 * (1.0 - fresnel));
-        lightCol = mix(lightCol, causticCol, clamp(impGlow * 1.1 + innerRing * 0.85 + waveRing * 0.6, 0.0, 1.0));
-        float lightAlpha = fresnel * (0.28 + 0.24 * uSealed) + rimSharp * 0.22 + (impGlow * 0.48 + innerRing * 0.65 + waveRing * 0.35);
+        // Light Mode (Concept A): luminous optical blown glass + caustic pink/white dispersion
+        vec3 lightCol = mix(rimColor, vec3(0.95, 0.98, 1.0), 0.22 * (1.0 - fresnel));
+        lightCol = mix(lightCol, causticCol, clamp(impGlow * 1.0 + innerRing * 0.9 + outerRing * 0.65 + waveRing * 0.5, 0.0, 1.0));
+        float lightAlpha = fresnel * (0.30 + 0.24 * uSealed) + rimSharp * 0.25 + (impGlow * 0.42 + innerRing * 0.62 + outerRing * 0.35 + waveRing * 0.28);
 
-        vec3 darkCol = rimColor * (0.75 + 0.65 * fresnel + hexEdge * (0.45 + 0.75 * fresnel));
-        darkCol += causticCol * (impGlow * 1.35 + innerRing * 1.2 + waveRing * 0.75);
+        // Dark Mode (Concept B): deep cobalt-to-emerald Fresnel hex energy sphere
+        vec3 darkCol = rimColor * (0.78 + 0.65 * fresnel + hexEdge * (0.55 + 0.80 * fresnel));
+        darkCol += causticCol * (impGlow * 1.1 + innerRing * 1.05 + outerRing * 0.65 + waveRing * 0.6);
         float darkAlpha = clamp(
-          0.06 + fresnel * (0.58 + 0.26 * uSealed) + hexEdge * (0.14 + 0.30 * fresnel) + impGlow * 0.62 + innerRing * 0.78 + waveRing * 0.38,
+          0.05 + fresnel * (0.56 + 0.28 * uSealed) + hexEdge * (0.14 + 0.32 * fresnel) + impGlow * 0.52 + innerRing * 0.72 + outerRing * 0.42 + waveRing * 0.32,
           0.0,
-          0.95
+          0.92
         );
 
         vec3 finalCol = mix(lightCol, darkCol, uDark);
         float finalAlpha = mix(lightAlpha, darkAlpha, uDark);
 
-        // Soft fade at bottom contact edge where dome meets machined ring
         float bottomFade = smoothstep(0.0, 0.14, vLocalPos.y);
         gl_FragColor = vec4(finalCol, finalAlpha * bottomFade);
       }
@@ -235,12 +237,12 @@ function makeFresnelDomeShader(isDark) {
   });
 }
 
-// Custom GLSL Distance-Fading Laser Beam Shader (clean optical light falloff)
-function makeLaserBeamShader(colorHex, opacity = 0.92, fadeOut = false) {
+// Custom GLSL Volumetric Cylindrical Optical Laser Shader (smooth radial Gaussian falloff on BOTH Light & Dark!)
+function makeLaserBeamShader(colorHex, opacity = 0.92, fadeOut = false, isDark = false) {
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
-    blending: THREE.AdditiveBlending,
+    blending: isDark ? THREE.AdditiveBlending : THREE.NormalBlending,
     uniforms: {
       uColor: { value: new THREE.Color(colorHex) },
       uOpacity: { value: opacity },
@@ -250,9 +252,14 @@ function makeLaserBeamShader(colorHex, opacity = 0.92, fadeOut = false) {
     },
     vertexShader: `
       varying vec2 vUv;
+      varying vec3 vNormalV;
+      varying vec3 vViewPos;
       void main() {
         vUv = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vViewPos = -mv.xyz;
+        vNormalV = normalize(normalMatrix * normal);
+        gl_Position = projectionMatrix * mv;
       }
     `,
     fragmentShader: `
@@ -262,15 +269,19 @@ function makeLaserBeamShader(colorHex, opacity = 0.92, fadeOut = false) {
       uniform float uTime;
       uniform float uFadeOut;
       varying vec2 vUv;
+      varying vec3 vNormalV;
+      varying vec3 vViewPos;
       void main() {
         float t = vUv.x;
         if (t > uProgress) discard;
-        // Soft tapered ends + energetic traveling photon pulse
-        float edgeIn = smoothstep(0.0, 0.08, t);
-        float edgeOut = uFadeOut > 0.5 ? (1.0 - smoothstep(0.15, 1.0, t)) : smoothstep(uProgress, max(0.0, uProgress - 0.06), t);
-        float pulse = 0.82 + 0.28 * sin(t * 22.0 - uTime * 11.0);
-        float alpha = edgeIn * edgeOut * uOpacity * pulse;
-        gl_FragColor = vec4(uColor * (1.1 + 0.3 * pulse), alpha);
+        // Smooth radial falloff from center of cylinder to edge — zero harsh tube outlines!
+        float ndotv = abs(dot(normalize(vNormalV), normalize(vViewPos)));
+        float radial = pow(ndotv, 1.9);
+        float edgeIn = smoothstep(0.0, 0.07, t);
+        float edgeOut = uFadeOut > 0.5 ? (1.0 - smoothstep(0.12, 1.0, t)) : smoothstep(uProgress, max(0.0, uProgress - 0.05), t);
+        float pulse = 0.86 + 0.22 * sin(t * 20.0 - uTime * 10.0);
+        float alpha = radial * edgeIn * edgeOut * uOpacity * pulse;
+        gl_FragColor = vec4(uColor * (1.05 + 0.2 * pulse), alpha);
       }
     `,
   });
@@ -603,32 +614,52 @@ export class CyberArena3D {
     this.hexWafer.receiveShadow = true;
     this.workcellGroup.add(this.hexWafer);
 
-    // 3. Machined Brushed-Titanium Central Reactor Hub (prominent in Dark Mode — Concept B!)
+    // 3. Machined Brushed-Titanium Concentric Reactor Hub (Concept B multi-tier precision core!)
     this.hubGroup = new THREE.Group();
     this.hubMat = new THREE.MeshStandardMaterial({
-      color: 0x363b49,
+      color: 0x454c5e,
       metalness: 0.88,
       roughness: 0.24,
       roughnessMap: this.brushedTexH,
     });
-    const hubRingOuter = new THREE.Mesh(new THREE.CylinderGeometry(1.12, 1.24, 0.34, 48), this.hubMat);
+    const hubDarkMat = new THREE.MeshStandardMaterial({
+      color: 0x1c202b,
+      metalness: 0.75,
+      roughness: 0.36,
+    });
+    const hubRingOuter = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 1.32, 0.34, 64), this.hubMat);
     hubRingOuter.position.y = 0.34;
     hubRingOuter.castShadow = true;
     this.hubGroup.add(hubRingOuter);
 
-    const hubBevel = new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.08, 16, 48), this.hubMat);
-    hubBevel.rotation.x = Math.PI / 2;
-    hubBevel.position.y = 0.51;
-    this.hubGroup.add(hubBevel);
+    const hubMidRing = new THREE.Mesh(new THREE.TorusGeometry(0.98, 0.11, 20, 64), this.hubMat);
+    hubMidRing.rotation.x = Math.PI / 2;
+    hubMidRing.position.y = 0.52;
+    this.hubGroup.add(hubMidRing);
 
-    // 12 radial milled cooling notches around the titanium reactor core
-    const notchMat = new THREE.MeshStandardMaterial({ color: 0x161922, metalness: 0.7, roughness: 0.4 });
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2;
-      const n = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.14, 0.26), notchMat);
-      n.position.set(Math.cos(a) * 1.06, 0.48, Math.sin(a) * 1.06);
-      n.rotation.y = -a + Math.PI / 2;
-      this.hubGroup.add(n);
+    const hubInnerCollar = new THREE.Mesh(new THREE.TorusGeometry(0.64, 0.075, 16, 48), this.hubMat);
+    hubInnerCollar.rotation.x = Math.PI / 2;
+    hubInnerCollar.position.y = 0.54;
+    this.hubGroup.add(hubInnerCollar);
+
+    const hubCavity = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.56, 0.22, 48), hubDarkMat);
+    hubCavity.position.y = 0.44;
+    this.hubGroup.add(hubCavity);
+
+    // Subtle luminous cyan-cobalt precision ring inside the brushed-titanium core
+    const coreRingMat = new THREE.MeshBasicMaterial({ color: 0x5296ff, transparent: true, opacity: 0.72, side: THREE.DoubleSide });
+    const coreRing = new THREE.Mesh(new THREE.RingGeometry(0.75, 0.81, 64), coreRingMat);
+    coreRing.rotation.x = -Math.PI / 2;
+    coreRing.position.y = 0.58;
+    this.hubGroup.add(coreRing);
+
+    // 16 precision radial milled titanium turbine fins
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.12, 0.30), hubDarkMat);
+      fin.position.set(Math.cos(a) * 1.12, 0.52, Math.sin(a) * 1.12);
+      fin.rotation.y = -a + Math.PI / 2;
+      this.hubGroup.add(fin);
     }
     this.workcellGroup.add(this.hubGroup);
 
@@ -790,33 +821,57 @@ export class CyberArena3D {
     this.persistGroup.visible = false;
 
     // 3-layer volumetric laser (white-hot core + crimson body + soft wide aura)
-    this.persistCoreMat = makeLaserBeamShader(0xfff0f2, 0.95, false);
-    this.persistMidMat = makeLaserBeamShader(0xff3850, 0.78, false);
-    this.persistAuraMat = makeLaserBeamShader(0xff2a44, 0.28, false);
+    this.persistCoreMat = makeLaserBeamShader(0xfff4f5, 0.96, false, this.isDark);
+    this.persistMidMat = makeLaserBeamShader(0xff304c, 0.82, false, this.isDark);
+    this.persistAuraMat = makeLaserBeamShader(0xff2a44, 0.34, false, this.isDark);
 
-    this.persistGroup.add(new THREE.Mesh(new THREE.TubeGeometry(this.persistCurve, 48, 0.014, 8, false), this.persistCoreMat));
-    this.persistGroup.add(new THREE.Mesh(new THREE.TubeGeometry(this.persistCurve, 48, 0.042, 8, false), this.persistMidMat));
-    this.persistGroup.add(new THREE.Mesh(new THREE.TubeGeometry(this.persistCurve, 48, 0.115, 8, false), this.persistAuraMat));
+    this.persistGroup.add(new THREE.Mesh(new THREE.TubeGeometry(this.persistCurve, 48, 0.016, 10, false), this.persistCoreMat));
+    this.persistGroup.add(new THREE.Mesh(new THREE.TubeGeometry(this.persistCurve, 48, 0.048, 10, false), this.persistMidMat));
+    this.persistGroup.add(new THREE.Mesh(new THREE.TubeGeometry(this.persistCurve, 48, 0.13, 10, false), this.persistAuraMat));
 
     // Reflected bounce ray (fades smoothly to zero!)
-    this.bounceCoreMat = makeLaserBeamShader(0xffeef0, 0.85, true);
-    this.bounceAuraMat = makeLaserBeamShader(0xff4258, 0.42, true);
-    this.persistGroup.add(new THREE.Mesh(new THREE.TubeGeometry(this.bounceCurve, 20, 0.012, 8, false), this.bounceCoreMat));
-    this.persistGroup.add(new THREE.Mesh(new THREE.TubeGeometry(this.bounceCurve, 20, 0.055, 8, false), this.bounceAuraMat));
+    this.bounceCoreMat = makeLaserBeamShader(0xffeef0, 0.85, true, this.isDark);
+    this.bounceAuraMat = makeLaserBeamShader(0xff3b54, 0.48, true, this.isDark);
+    this.persistGroup.add(new THREE.Mesh(new THREE.TubeGeometry(this.bounceCurve, 24, 0.015, 10, false), this.bounceCoreMat));
+    this.persistGroup.add(new THREE.Mesh(new THREE.TubeGeometry(this.bounceCurve, 24, 0.07, 10, false), this.bounceAuraMat));
 
-    // Caustic impact flare sprite + optical ring right on dome tangent
+    // Dark Mode persistent outbound Egress: Deny blocked laser (shows Turn 4 containment in 1 glance — Concept B!)
+    const egStart = new THREE.Vector3(DOME_CENTER.x - 1.1, 0.78, 1.25);
+    const egHit = this.egressGroup.position.clone().add(new THREE.Vector3(0.04, -0.02, 0.0));
+    const egBounce = egHit.clone().add(new THREE.Vector3(-2.4, -0.45, 1.35));
+    this.egressBeamMat = makeLaserBeamShader(0xff3850, 0.72, false, true);
+    this.egressBounceMat = makeLaserBeamShader(0xff3850, 0.45, true, true);
+    this.egressBeamMesh = new THREE.Mesh(new THREE.TubeGeometry(new THREE.LineCurve3(egStart, egHit), 12, 0.032, 8, false), this.egressBeamMat);
+    this.egressBounceMesh = new THREE.Mesh(new THREE.TubeGeometry(new THREE.LineCurve3(egHit, egBounce), 16, 0.042, 8, false), this.egressBounceMat);
+    this.persistGroup.add(this.egressBeamMesh, this.egressBounceMesh);
+
+    this.egressFlare = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: this.flareTex,
+        color: 0xff7888,
+        transparent: true,
+        opacity: 0.7,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    this.egressFlare.position.copy(egHit);
+    this.egressFlare.scale.set(0.65, 0.65, 1);
+    this.persistGroup.add(this.egressFlare);
+
+    // Caustic impact flare sprite right on dome tangent (refined, non-clipped)
     this.impactFlare = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: this.flareTex,
-        color: 0xffd2d8,
+        color: 0xffbcc6,
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.82,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       }),
     );
     this.impactFlare.position.copy(impact);
-    this.impactFlare.scale.set(1.25, 1.25, 1);
+    this.impactFlare.scale.set(0.95, 0.95, 1);
     this.persistGroup.add(this.impactFlare);
 
     this.scene.add(this.persistGroup);
@@ -923,42 +978,53 @@ export class CyberArena3D {
     this.rightRimLight.intensity = this.isDark ? 0.95 : 0.35;
 
     // Materials art-directed per theme
+    const beamBlend = this.isDark ? THREE.AdditiveBlending : THREE.NormalBlending;
+    [this.persistCoreMat, this.persistMidMat, this.persistAuraMat, this.bounceCoreMat, this.bounceAuraMat].forEach((m) => {
+      if (m) {
+        m.blending = beamBlend;
+        m.needsUpdate = true;
+      }
+    });
+    if (this.egressBeamMesh) this.egressBeamMesh.visible = this.isDark;
+    if (this.egressBounceMesh) this.egressBounceMesh.visible = this.isDark;
+    if (this.egressFlare) this.egressFlare.visible = this.isDark;
+
     if (this.isDark) {
       // Concept B: Brushed Dark Titanium
-      this.obeliskMat.color.setHex(0x363a47);
-      this.obeliskMat.roughness = 0.28;
-      this.obeliskSlitMat.opacity = 0.92;
-      this.ringMat.color.setHex(0x2a2f3d);
-      this.ringMat.roughness = 0.24;
+      this.obeliskMat.color.setHex(0x4a5063);
+      this.obeliskMat.roughness = 0.25;
+      this.obeliskSlitMat.opacity = 0.95;
+      this.ringMat.color.setHex(0x323848);
+      this.ringMat.roughness = 0.22;
       this.floorDiscMat.color.setHex(0x0d1018);
       this.waferMat.color.setHex(0x161a24);
       this.waferMat.roughness = 0.32;
       this.waferMat.metalness = 0.68;
       this.hexWafer.visible = false;
       this.hubGroup.visible = true;
-      this.glassMat.opacity = 0.14;
-      this.glassMat.envMapIntensity = 1.1;
-      this.grooveMat.opacity = 0.85;
-      this.egressMat.opacity = 0.12;
-      this.egressBorderMat.opacity = 0.72;
+      this.glassMat.opacity = 0.13;
+      this.glassMat.envMapIntensity = 1.15;
+      this.grooveMat.opacity = 0.88;
+      this.egressMat.opacity = 0.13;
+      this.egressBorderMat.opacity = 0.78;
     } else {
-      // Concept A: Satin Brushed Silver-Aluminum & Matte White Ceramic
+      // Concept A: Satin Brushed Silver-Aluminum & Crisp Matte Ceramic
       this.obeliskMat.color.setHex(0x525763);
       this.obeliskMat.roughness = 0.26;
-      this.obeliskSlitMat.opacity = 0.12;
-      this.ringMat.color.setHex(0xd8dde5);
+      this.obeliskSlitMat.opacity = 0.1;
+      this.ringMat.color.setHex(0xd6dce4);
       this.ringMat.roughness = 0.24;
-      this.floorDiscMat.color.setHex(0xe5e9f0);
-      this.waferMat.color.setHex(0xf8f9fc);
-      this.waferMat.roughness = 0.28;
+      this.floorDiscMat.color.setHex(0xdbe1ea);
+      this.waferMat.color.setHex(0xfbfcfe);
+      this.waferMat.roughness = 0.26;
       this.waferMat.metalness = 0.04;
       this.hexWafer.visible = true;
       this.hubGroup.visible = false;
       this.glassMat.opacity = 0.22;
-      this.glassMat.envMapIntensity = 1.45;
-      this.grooveMat.opacity = 0.48;
-      this.egressMat.opacity = 0.03;
-      this.egressBorderMat.opacity = 0.18;
+      this.glassMat.envMapIntensity = 1.48;
+      this.grooveMat.opacity = 0.52;
+      this.egressMat.opacity = 0.0;
+      this.egressBorderMat.opacity = 0.0;
     }
 
     // Restyle active VM blades to match theme geometry
@@ -1070,24 +1136,24 @@ export class CyberArena3D {
       }
 
       if (isWinner) {
-        b.mat.color.setHex(0x16cc72);
-        b.mat.emissive.setHex(0x00c85a);
-        b.mat.emissiveIntensity = this.isDark ? 1.65 : 0.75;
+        b.mat.color.setHex(this.isDark ? 0x26e088 : 0x059e50);
+        b.mat.emissive.setHex(0x00b85c);
+        b.mat.emissiveIntensity = this.isDark ? 1.55 : 0.45;
         b.mat.opacity = 0.96;
       } else if (isActive) {
-        b.mat.color.setHex(this.isDark ? 0x5290ff : 0x2b6bff);
-        b.mat.emissive.setHex(0x1b52f0);
-        b.mat.emissiveIntensity = this.isDark ? 1.2 : 0.52;
-        b.mat.opacity = 0.92;
+        b.mat.color.setHex(this.isDark ? 0x4588ff : 0x164ef5);
+        b.mat.emissive.setHex(this.isDark ? 0x1a56ff : 0x0b36c7);
+        b.mat.emissiveIntensity = this.isDark ? 1.15 : 0.36;
+        b.mat.opacity = this.isDark ? 0.95 : 0.88;
       } else if (b.status === "standby") {
-        b.mat.color.setHex(this.isDark ? 0x3a64c2 : 0x457eff);
-        b.mat.emissive.setHex(0x1e4cd4);
-        b.mat.emissiveIntensity = this.isDark ? 0.55 : 0.28;
-        b.mat.opacity = 0.78;
+        b.mat.color.setHex(this.isDark ? 0x3562c4 : 0x225bf5);
+        b.mat.emissive.setHex(0x0f3bd0);
+        b.mat.emissiveIntensity = this.isDark ? 0.55 : 0.24;
+        b.mat.opacity = 0.84;
       } else {
-        b.mat.color.setHex(this.isDark ? 0x2a3142 : 0xc5d2ea);
+        b.mat.color.setHex(this.isDark ? 0x2a3142 : 0xb5c6e8);
         b.mat.emissive.setHex(0x1438a8);
-        b.mat.emissiveIntensity = 0.1;
+        b.mat.emissiveIntensity = 0.08;
         b.mat.opacity = 0.45;
       }
 
@@ -1139,8 +1205,8 @@ export class CyberArena3D {
     const ctrl = start.clone().lerp(exactHit, 0.5).add(new THREE.Vector3(0, 0.9 + Math.random() * 0.35, jitterZ * 0.6));
     const curve = new THREE.QuadraticBezierCurve3(start, ctrl, exactHit);
 
-    const core = makeLaserBeamShader(0xfff2f4, 0.98, false);
-    const aura = makeLaserBeamShader(0xff354c, 0.55, false);
+    const core = makeLaserBeamShader(0xfff2f4, 0.98, false, this.isDark);
+    const aura = makeLaserBeamShader(0xff354c, 0.55, false, this.isDark);
     const mesh1 = new THREE.Mesh(new THREE.TubeGeometry(curve, 44, 0.018, 8, false), core);
     const mesh2 = new THREE.Mesh(new THREE.TubeGeometry(curve, 44, 0.095, 8, false), aura);
     this.scene.add(mesh1, mesh2);
@@ -1396,7 +1462,9 @@ export class CyberArena3D {
       this.persistAuraMat.uniforms.uTime.value = t;
       this.bounceCoreMat.uniforms.uTime.value = t;
       this.bounceAuraMat.uniforms.uTime.value = t;
-      const flareScale = (this.isDark ? 1.45 : 1.2) + Math.sin(t * 5.0) * 0.14;
+      if (this.egressBeamMat) this.egressBeamMat.uniforms.uTime.value = t;
+      if (this.egressBounceMat) this.egressBounceMat.uniforms.uTime.value = t;
+      const flareScale = (this.isDark ? 1.05 : 0.92) + Math.sin(t * 5.0) * 0.1;
       this.impactFlare.scale.set(flareScale, flareScale, 1);
     }
 

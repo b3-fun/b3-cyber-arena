@@ -194,8 +194,8 @@ function syncBattleUI(b) {
   $("kpi-seal-lbl").textContent = sealMs ? "Sealed" : b.status === "running" ? "Forking VMs…" : "Ready";
 
   $("kpi-speedup").textContent = speedup >= 1 ? `${speedup.toFixed(1)}×` : "—";
-  $("kpi-speedup-sub").textContent =
-    liveBlueAvg && liveRedAvg ? `Faster OODA (${fmtMs(liveBlueAvg)} vs ${fmtMs(liveRedAvg)})` : "Faster OODA";
+  $("kpi-speedup-sub").textContent = "Faster OODA";
+  $("kpi-speedup").title = liveBlueAvg && liveRedAvg ? `${fmtMs(liveBlueAvg)} Blue vs ${fmtMs(liveRedAvg)} Red avg turn` : "";
 
   const blockedEx = (b.exploit_matrix || []).filter((e) => e.after === "BLOCKED").length;
   const totalEx = (b.exploit_matrix || []).length || 4;
