@@ -11,6 +11,7 @@ import type { OpponentMode, SwarmSize } from "./types.ts";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, "../public");
 const THREE_DIR = path.resolve(__dirname, "../node_modules/three/build");
+const THREE_ADDONS_DIR = path.resolve(__dirname, "../node_modules/three/examples/jsm");
 const D3_FILE = path.resolve(__dirname, "../node_modules/d3/dist/d3.min.js");
 
 const MIME: Record<string, string> = {
@@ -224,7 +225,20 @@ export function createApp(config: AppConfig, orchestrator: CyberArenaOrchestrato
     });
   });
 
-  // Local vendor bundles (Three.js & D3) — zero external CDN dependency
+  // Local vendor bundles (Three.js core + JSM addons + D3) — zero external CDN dependency
+  app.get("/vendor/three/addons/*", (c) => {
+    const rel = c.req.path.replace(/^\/vendor\/three\/addons\//, "");
+    if (!/^[a-zA-Z0-9._/-]+\.js$/.test(rel) || rel.includes("..")) return c.text("Not Found", 404);
+    const full = path.join(THREE_ADDONS_DIR, rel);
+    if (!full.startsWith(THREE_ADDONS_DIR) || !fs.existsSync(full)) return c.text("Not Found", 404);
+    return new Response(fs.readFileSync(full), {
+      headers: {
+        "content-type": "application/javascript; charset=utf-8",
+        "cache-control": "public, max-age=86400",
+      },
+    });
+  });
+
   app.get("/vendor/three/:file", (c) => {
     const file = c.req.param("file");
     if (!/^[a-zA-Z0-9._-]+\.js$/.test(file)) return c.text("Not Found", 404);
