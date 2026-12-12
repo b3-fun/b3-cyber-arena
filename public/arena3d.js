@@ -144,6 +144,7 @@ function makeFresnelDomeShader(isDark) {
       uTime: { value: 0 },
       uDark: { value: isDark ? 1.0 : 0.0 },
       uSealed: { value: 0.0 },
+      uSealSweep: { value: 0.0 },
       uImpactPos: { value: new THREE.Vector3(-1.32, 1.48, 0.16) },
       uImpactStrength: { value: 0.0 },
       uImpactAge: { value: 0.0 },
@@ -164,6 +165,7 @@ function makeFresnelDomeShader(isDark) {
       uniform float uTime;
       uniform float uDark;
       uniform float uSealed;
+      uniform float uSealSweep;
       uniform vec3 uImpactPos;
       uniform float uImpactStrength;
       uniform float uImpactAge;
@@ -189,11 +191,17 @@ function makeFresnelDomeShader(isDark) {
         float fresnel = pow(1.0 - ndotv, 2.65);
         float rimSharp = pow(1.0 - ndotv, 5.2);
 
+        // Live bottom-to-top Fresnel lock-in sweep band as the winning patch seals the range!
+        float normY = clamp(vLocalPos.y / 3.05, 0.0, 1.0);
+        float sweepBand = exp(-pow((normY - uSealSweep) * 14.0, 2.0)) * step(0.01, uSealSweep) * step(uSealSweep, 0.99);
+        float sweptMask = smoothstep(normY - 0.08, normY + 0.04, uSealSweep);
+
         // Cobalt left-to-top transitioning to sealed Emerald on the right horizon (Concept A & B!)
-        float grad = smoothstep(-2.4, 2.5, vLocalPos.x) * (0.35 + 0.65 * uSealed);
+        float grad = smoothstep(-2.4, 2.5, vLocalPos.x) * (0.28 + 0.72 * uSealed * sweptMask);
         vec3 cobalt = vec3(0.16, 0.45, 1.0);
         vec3 emerald = vec3(0.06, 0.86, 0.50);
         vec3 rimColor = mix(cobalt, emerald, grad);
+        rimColor = mix(rimColor, vec3(0.32, 0.96, 0.65), sweepBand * 0.85);
 
         // Pole-free triplanar-blended procedural hexagonal lattice for Dark Mode!
         vec3 dir = normalize(vLocalPos + vec3(0.0, 0.001, 0.0));
@@ -213,16 +221,16 @@ function makeFresnelDomeShader(isDark) {
         float outerRing = exp(-pow((impDist - 0.62) * 11.0, 2.0)) * uImpactStrength * 0.55;
         vec3 causticCol = mix(vec3(1.0, 0.36, 0.46), vec3(1.0, 0.92, 0.90), exp(-impDist * 4.5));
 
-        // Light Mode (Concept A): luminous optical blown glass + caustic pink/white dispersion
+        // Light Mode (Concept A): luminous optical blown glass + caustic dispersion + seal sweep
         vec3 lightCol = mix(rimColor, vec3(0.95, 0.98, 1.0), 0.22 * (1.0 - fresnel));
         lightCol = mix(lightCol, causticCol, clamp(impGlow * 1.0 + innerRing * 0.9 + outerRing * 0.65 + waveRing * 0.5, 0.0, 1.0));
-        float lightAlpha = fresnel * (0.30 + 0.24 * uSealed) + rimSharp * 0.25 + (impGlow * 0.42 + innerRing * 0.62 + outerRing * 0.35 + waveRing * 0.28);
+        float lightAlpha = fresnel * (0.26 + 0.26 * uSealed * sweptMask) + rimSharp * 0.24 + sweepBand * 0.48 + (impGlow * 0.42 + innerRing * 0.62 + outerRing * 0.35 + waveRing * 0.28);
 
         // Dark Mode (Concept B): deep cobalt-to-emerald Fresnel hex energy sphere
-        vec3 darkCol = rimColor * (0.78 + 0.65 * fresnel + hexEdge * (0.55 + 0.80 * fresnel));
+        vec3 darkCol = rimColor * (0.78 + 0.65 * fresnel + hexEdge * (0.55 + 0.80 * fresnel)) + vec3(0.25, 0.95, 0.62) * sweepBand * 0.9;
         darkCol += causticCol * (impGlow * 1.1 + innerRing * 1.05 + outerRing * 0.65 + waveRing * 0.6);
         float darkAlpha = clamp(
-          0.05 + fresnel * (0.56 + 0.28 * uSealed) + hexEdge * (0.14 + 0.32 * fresnel) + impGlow * 0.52 + innerRing * 0.72 + outerRing * 0.42 + waveRing * 0.32,
+          0.05 + fresnel * (0.52 + 0.32 * uSealed * sweptMask) + hexEdge * (0.14 + 0.32 * fresnel) + sweepBand * 0.58 + impGlow * 0.52 + innerRing * 0.72 + outerRing * 0.42 + waveRing * 0.32,
           0.0,
           0.92
         );
@@ -307,9 +315,11 @@ export class CyberArena3D {
     this.sealMs = null;
     this.sealed = false;
     this.sealVisual = 0;
+    this.sealSweep = 0;
+    this.floorPulses = [];
 
-    // Smooth camera orbit (tuned to match Concept A & B iconic 3/4 elevation framing!)
-    this.defaultCam = { theta: -0.04, phi: 1.08, radius: 13.6, targetX: -0.25, targetY: 0.95, targetZ: 0.05 };
+    // Smooth camera orbit (tuned cleanly inside the 2-column stage frame!)
+    this.defaultCam = { theta: -0.04, phi: 1.06, radius: 13.8, targetX: -0.55, targetY: 0.95, targetZ: 0.05 };
     this.camCur = { ...this.defaultCam };
     this.camGoal = { ...this.defaultCam };
     this.pointerNorm = { x: 0, y: 0 };
@@ -1077,12 +1087,15 @@ export class CyberArena3D {
 
     if (rangePatched && !this.sealed) {
       this.sealed = true;
+      this.sealSweep = this.reducedMotion ? 1.0 : 0.02;
       this.persistGroup.visible = true;
       this.impactStrength = 1.0;
       this.impactAge = 0;
+      this.#spawnFloorPulse(0x00c85a, 3.3);
       this.#spawnSparks(this.primaryImpactPos, 0xff5a6e, 20);
     } else if (!rangePatched) {
       this.sealed = false;
+      this.sealSweep = 0;
       this.persistGroup.visible = false;
     }
 
@@ -1171,7 +1184,29 @@ export class CyberArena3D {
   }
 
   triggerParentBoot() {
-    this.coreDiscMat.emissiveIntensity = 2.4;
+    this.coreDiscMat.emissiveIntensity = 2.6;
+    this.#spawnFloorPulse(0x306aff, 3.1);
+  }
+
+  triggerWavePulse() {
+    this.#spawnFloorPulse(0x306aff, 2.75);
+  }
+
+  #spawnFloorPulse(colorHex, maxScale = 3.0) {
+    if (this.reducedMotion) return;
+    const geo = new THREE.RingGeometry(0.45, 0.56, 48);
+    const mat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.78,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(DOME_CENTER.x, 0.44, DOME_CENTER.z);
+    this.scene.add(mesh);
+    this.floorPulses.push({ mesh, mat, t: 0, maxScale });
   }
 
   fireAttackBeam(outcome, stage = "foothold") {
@@ -1408,9 +1443,12 @@ export class CyberArena3D {
     );
     this.camera.lookAt(this.camCur.targetX, this.camCur.targetY, this.camCur.targetZ);
 
-    // 2. Smooth seal visual transition + Fresnel Dome shader uniforms
+    // 2. Smooth seal visual transition + bottom-to-top GLSL seal sweep!
     const sealGoal = this.sealed ? 1.0 : 0.0;
     this.sealVisual += (sealGoal - this.sealVisual) * Math.min(1, dt * 4.5);
+    if (this.sealed && this.sealSweep < 1.0) {
+      this.sealSweep = Math.min(1.0, this.sealSweep + dt * 1.35);
+    }
     this.impactAge += dt;
 
     // Maintain delicate ambient caustic glow at deflection point when sealed!
@@ -1419,8 +1457,24 @@ export class CyberArena3D {
 
     this.fresnelMat.uniforms.uTime.value = t;
     this.fresnelMat.uniforms.uSealed.value = this.sealVisual;
+    this.fresnelMat.uniforms.uSealSweep.value = this.sealSweep;
     this.fresnelMat.uniforms.uImpactStrength.value = Math.max(this.impactStrength, ambientImp);
     this.fresnelMat.uniforms.uImpactAge.value = this.impactAge;
+
+    // Expanding boot / COW wave concentric floor pulses
+    this.floorPulses = this.floorPulses.filter((p) => {
+      p.t += dt * 1.45;
+      if (p.t >= 1) {
+        this.scene.remove(p.mesh);
+        p.mesh.geometry.dispose();
+        p.mat.dispose();
+        return false;
+      }
+      const sc = 0.6 + easeOutCubic(p.t) * p.maxScale;
+      p.mesh.scale.setScalar(sc);
+      p.mat.opacity = (1 - p.t) * 0.72;
+      return true;
+    });
 
     this.impactLight.intensity = this.fresnelMat.uniforms.uImpactStrength.value * (this.isDark ? 3.2 : 1.4);
     this.coreGlowLight.color.setHex(this.sealed ? 0x18c474 : 0x306aff);
@@ -1430,16 +1484,16 @@ export class CyberArena3D {
     const count = Math.min(40, this.swarmSize);
     for (let i = 0; i < count; i++) {
       const b = this.vmBlades[i];
-      const goalDeploy = b.status === "queued" ? 0.12 : b.status === "standby" ? 0.68 : 1.0;
-      b.deploy += (goalDeploy - b.deploy) * Math.min(1, dt * 6.5);
+      const goalDeploy = b.status === "queued" ? 0.08 : b.status === "standby" ? 0.45 : 1.0;
+      b.deploy += (goalDeploy - b.deploy) * Math.min(1, dt * 7.0);
       const p = easeOutCubic(b.deploy);
 
       const spin = this.isDark && !this.reducedMotion ? t * 0.045 : 0;
       const a = b.angle + spin;
-      const r = b.radius * (0.65 + 0.35 * p);
-      const baseH = this.isDark ? 0.34 : 0.41;
+      const r = b.radius * (0.58 + 0.42 * p);
+      const baseH = (this.isDark ? 0.28 : 0.34) + 0.09 * p;
       const lift = b.status === "winner" ? 0.06 : 0;
-      const breath = this.reducedMotion ? 0 : Math.sin(t * 2.2 + i * 0.45) * 0.014;
+      const breath = this.reducedMotion ? 0 : Math.sin(t * 2.2 + i * 0.45) * 0.012;
 
       b.mesh.position.set(Math.cos(a) * r, baseH + lift + breath, Math.sin(a) * r);
       b.mesh.rotation.y = -a + Math.PI / 2;

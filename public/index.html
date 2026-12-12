@@ -15,7 +15,7 @@
       document.documentElement.dataset.theme = "light";
     }
   </script>
-  <title>Cyber Arena — by B3IQ</title>
+  <title>Cyber Arena — B3IQ Firecracker Swarm vs. External Red Team</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="stylesheet" href="/b3iq-ui.css" />
   <link rel="stylesheet" href="/styles.css" />
@@ -30,202 +30,333 @@
   <script src="/vendor/d3/d3.min.js" defer></script>
 </head>
 <body>
-  <div class="arena-viewport">
-    <!-- ── Floating Transparent Studio Header (Zero Heavy Boxes) ───────────── -->
-    <header class="studio-header">
-      <div class="header-left">
-        <div class="brand-lockup">
-          <span class="brand-shield" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
-              <path d="M12 2.4 20 5.8v5.5c0 4.8-3.1 8.4-8 10.3-4.9-1.9-8-5.5-8-10.3V5.8L12 2.4Z" fill="#245eff"/>
-              <path d="M12 4.6v14.5c3.5-1.5 5.8-4.3 5.8-7.8V7.2L12 4.6Z" fill="#ffffff" opacity="0.22"/>
-              <path d="M8.5 11.8h7" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>
+  <div class="ca-shell">
+    <!-- ── Top B3IQ App Bar (Exact b3iq-ui.css 32px control rhythm, zero native selects) -->
+    <header class="ca-topbar b3-card">
+      <div class="b3-topbar-left">
+        <div class="ca-brand">
+          <span class="b3-brand-mark b3-product" aria-hidden="true">
+            <svg viewBox="0 0 32 32" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M16 4.5 25.5 8.8v7c0 5.4-3.8 9.4-9.5 11.4-5.7-2-9.5-6-9.5-11.4v-7L16 4.5Z" />
+              <path d="M16 4.5v22.7" opacity="0.28" />
+              <path class="signal" stroke-width="2.4" d="M11.5 15.5h9" />
             </svg>
           </span>
-          <h1 class="brand-name">Cyber Arena</h1>
-          <span class="brand-by">by B3IQ</span>
+          <div class="ca-brand-text">
+            <h1 class="ca-brand-title">Cyber Arena</h1>
+            <span class="ca-brand-sub">Firecracker Blue Swarm vs. External Red Team</span>
+          </div>
         </div>
 
-        <label class="scenario-select-wrap" aria-label="Target cyber range scenario">
-          <select id="scenario-select" class="pill-select"></select>
-        </label>
+        <span class="b3-vdiv" aria-hidden="true"></span>
 
-        <span class="live-indicator" id="health-pill" data-tone="live" title="Live Railway Red Team & B3IQ microVM pool status">
-          <span class="live-dot"></span>
-          <span id="health-text" class="tabular-nums">Railway live · 0 VMs</span>
-        </span>
-      </div>
-
-      <div class="header-right">
-        <div class="pill-seg" id="opponent-seg" role="group" aria-label="Attacker Cloud">
-          <button type="button" class="active" data-opponent="railway" aria-pressed="true">Railway Cloud</button>
-          <button type="button" data-opponent="fair_fight" aria-pressed="false">Fair Fight</button>
+        <div class="b3-seg" id="opponent-seg" role="group" aria-label="Attacker hosting">
+          <button type="button" class="active" data-opponent="railway" aria-pressed="true" title="Real external Railway container attacking over public HTTPS">
+            Railway Cloud
+          </button>
+          <button type="button" data-opponent="fair_fight" aria-pressed="false" title="Identical B3IQ speed on both sides">
+            Fair Fight
+          </button>
         </div>
 
-        <div class="pill-seg" id="scale-seg" role="group" aria-label="Blue Swarm Scale">
+        <div class="b3-seg" id="scale-seg" role="group" aria-label="Blue swarm size">
           <button type="button" class="active" data-scale="24" aria-pressed="true">24 VMs</button>
           <button type="button" data-scale="40" aria-pressed="false">40 Mega</button>
         </div>
+      </div>
 
-        <button type="button" id="replay-btn" class="pill-ghost" disabled title="Replay real timestamps at 1/4 speed">
-          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M2.8 8a5.2 5.2 0 1 0 1.4-3.5" />
-            <path d="M2.6 2.2v2.8h2.8" />
+      <div class="b3-topbar-right">
+        <span class="b3-status-inline" id="health-pill" data-tone="live">
+          <span class="b3-live-dot"></span>
+          <span id="health-text" class="tabular-nums">Checking range…</span>
+        </span>
+
+        <span class="b3-vdiv" aria-hidden="true"></span>
+
+        <!-- Non-native B3IQ dropdown menu for saved runs (no native <select>) -->
+        <details class="b3-menu" id="history-menu">
+          <summary class="b3-btn b3-btn-raised" data-size="sm">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="8" cy="8" r="5.75" />
+              <path d="M8 4.75V8l2.25 1.5" />
+            </svg>
+            <span>Runs</span>
+            <span class="b3-count" id="history-count">0</span>
+          </summary>
+          <div class="b3-menu-panel ca-runs-panel" id="history-list">
+            <div class="ca-menu-empty">No completed runs yet</div>
+          </div>
+        </details>
+
+        <button type="button" id="guide-btn" class="b3-btn b3-btn-raised" data-size="sm" title="How this live demo works">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="8" cy="8" r="6" />
+            <path d="M6.4 6.1a1.7 1.7 0 0 1 3.1.8c0 1-1.5 1.3-1.5 2.3" />
+            <circle cx="8" cy="11.5" r="0.5" fill="currentColor" stroke="none" />
           </svg>
-          <span id="replay-btn-label">Replay ¼×</span>
+          <span>How it works</span>
         </button>
 
-        <button type="button" id="inject-btn" class="pill-ghost" hidden title="Fire a live follow-up Railway zero-day probe at the sealed dome">
-          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M8.8 1.6 3.5 8.5h4.2l-.6 5.9 5.4-6.9H8.3l.5-5.9Z" />
-          </svg>
-          <span>Inject</span>
-        </button>
-
-        <button type="button" id="theme-btn" class="pill-icon" aria-label="Switch Alabaster Light / Obsidian Dark" title="Switch Light (Optical Studio) / Dark (Obsidian Observatory)">
-          <svg class="icon-moon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
+        <button
+          type="button"
+          id="theme-btn"
+          class="b3-btn b3-btn-raised"
+          data-size="sm"
+          data-icon
+          aria-label="Toggle light and dark theme"
+          title="Switch Light (Alabaster Optical) / Dark (Obsidian Observatory)"
+        >
+          <svg class="icon-moon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
             <path d="M15.8 12.2A6.5 6.5 0 0 1 7.8 4.2a6.5 6.5 0 1 0 8 8Z" />
           </svg>
-          <svg class="icon-sun" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+          <svg class="icon-sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
             <circle cx="10" cy="10" r="3.4" />
             <path d="M10 2.5V4.2M10 15.8V17.5M2.5 10H4.2M15.8 10H17.5M4.7 4.7L5.9 5.9M14.1 14.1L15.3 15.3M15.3 4.7L14.1 5.9M5.9 14.1L4.7 15.3" />
           </svg>
         </button>
-
-        <button type="button" id="launch-btn" class="pill-primary">
-          <span id="launch-btn-label">Launch Battle</span>
-        </button>
       </div>
     </header>
 
-    <!-- ── FULL-BLEED 60 FPS OPTICAL 3D STUDIO CANVAS ───────────────────────── -->
-    <main class="studio-stage" id="stage-wrap">
-      <canvas id="arena-canvas" aria-label="Interactive 3D Optical Cyber Range: External Red Team vs B3IQ Firecracker Blue Swarm"></canvas>
-
-      <!-- Minimal Architectural Leader Lines + Projected Callouts (Zero Speech-Bubble Spam!) -->
-      <svg class="leader-svg" id="leader-svg" aria-hidden="true"></svg>
-      <div class="leader-labels" id="leader-labels" aria-hidden="true"></div>
-
-      <!-- Subtle Racing / Replay Status Ribbon (only shown when actively racing or replaying) -->
-      <div class="stage-live-banner" id="stage-live-banner" hidden>
-        <span class="banner-dot"></span>
-        <span id="stage-live-text" class="tabular-nums">Racing…</span>
-      </div>
-
-      <!-- Hover Inspection Tooltip -->
-      <div class="optical-tooltip" id="arena-tooltip" hidden></div>
-
-      <!-- Quiet Bottom-Right Interaction Cue -->
-      <div class="stage-cue" id="stage-cue">Drag to orbit · Click sealed dome to inject Zero-Day</div>
-    </main>
-
-    <!-- ── BORDERLESS HAIRLINE TELEMETRY DOCK (Concept A Light / Concept B Dark) -->
-    <section class="telemetry-dock" aria-label="Measured OODA Race Results">
-      <div class="dock-inner">
-        <div class="dock-metrics">
-          <div class="metric-col">
-            <strong class="metric-val metric-primary tabular-nums" id="kpi-seal">—</strong>
-            <span class="metric-lbl" id="kpi-seal-sub">
-              <i class="metric-dot" id="kpi-seal-dot"></i>
-              <span id="kpi-seal-lbl">Ready</span>
-            </span>
-          </div>
-
-          <div class="metric-col">
-            <strong class="metric-val tabular-nums" id="kpi-speedup">—</strong>
-            <span class="metric-lbl tabular-nums" id="kpi-speedup-sub">Faster OODA</span>
-          </div>
-
-          <div class="metric-col">
-            <strong class="metric-val tabular-nums" id="kpi-blocked">—</strong>
-            <span class="metric-lbl tabular-nums" id="kpi-blocked-sub">Blocked · 0 B</span>
-          </div>
-
-          <div class="metric-col">
-            <strong class="metric-val tabular-nums" id="kpi-cost">—</strong>
-            <span class="metric-lbl tabular-nums" id="kpi-cost-sub">25 VMs</span>
-          </div>
-        </div>
-
-        <div class="dock-timeline">
-          <div id="ooda-chart" class="ooda-chart" role="img" aria-label="D3 OODA Race Timeline comparing B3IQ seal speed and microVM ticks against external Railway turns"></div>
-          <div id="d3-tooltip" class="d3-tooltip" hidden></div>
-        </div>
-
-        <div class="dock-actions">
-          <button type="button" id="proof-toggle-btn" class="proof-trigger" aria-expanded="false" aria-controls="proof-drawer">
-            <span>Proof</span>
-            <svg class="proof-chevron" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M4 10l4-4 4 4" />
-            </svg>
-          </button>
-        </div>
+    <!-- ── Single-Row Scenario & Launch Bar (Exact microvm-swarm pattern) ───── -->
+    <section class="ca-launch b3-card" aria-label="Scenario and battle controls">
+      <div class="ca-scenarios" id="scenarios-list" role="radiogroup" aria-label="Target service scenario"></div>
+      <div class="ca-launch-actions">
+        <button type="button" id="inject-btn" class="b3-btn b3-btn-raised" hidden title="Fire a live follow-up Railway zero-day turn at the sealed range">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8.8 1.6 3.5 8.5h4.2l-.6 5.9 5.4-6.9H8.3l.5-5.9Z" />
+          </svg>
+          <span>Inject zero-day</span>
+        </button>
+        <button type="button" id="launch-btn" class="b3-btn b3-btn-brand">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8.8 1.6 3.5 8.5h4.2l-.6 5.9 5.4-6.9H8.3l.5-5.9Z" />
+          </svg>
+          <span id="launch-btn-label">Launch battle</span>
+        </button>
       </div>
     </section>
 
-    <!-- ── SLIDE-OUT / EXPANDABLE TECHNICAL PROOF DRAWER (Zero Above-the-Fold Noise) -->
-    <section class="proof-drawer" id="proof-drawer" hidden aria-label="Kernel Verification and Infrastructure Receipts">
-      <div class="proof-inner">
-        <div class="proof-head">
-          <div class="proof-head-left">
-            <h2 class="proof-title">Kernel Verification &amp; Receipts</h2>
-            <span class="proof-meta tabular-nums" id="proof-summary">4 exploits · 6 Python unit tests · egress: deny</span>
+    <!-- ── Unified 4-Figure B3IQ Strip (Exact .b3-strip) ────────────────────── -->
+    <section class="b3-strip ca-kpi-strip" aria-label="Measured battle results">
+      <div class="ca-kpi-cell">
+        <span class="b3-label">Time to seal</span>
+        <strong class="b3-kpi tabular-nums" id="kpi-seal">—</strong>
+        <span class="b3-label tabular-nums" id="kpi-seal-sub">25 Firecracker VMs</span>
+      </div>
+      <div class="ca-kpi-cell">
+        <span class="b3-label">OODA speedup</span>
+        <strong class="b3-kpi tabular-nums" id="kpi-speedup">—</strong>
+        <span class="b3-label tabular-nums" id="kpi-speedup-sub">Blue vs. Red turn</span>
+      </div>
+      <div class="ca-kpi-cell">
+        <span class="b3-label">Exploits stopped</span>
+        <strong class="b3-kpi tabular-nums" id="kpi-blocked">—</strong>
+        <span class="b3-label tabular-nums" id="kpi-blocked-sub">0 B exfiltrated</span>
+      </div>
+      <div class="ca-kpi-cell">
+        <span class="b3-label">Run cost</span>
+        <strong class="b3-kpi tabular-nums" id="kpi-cost">—</strong>
+        <span class="b3-label tabular-nums" id="kpi-cost-sub">0 leaked VMs</span>
+      </div>
+    </section>
+
+    <!-- ── Main Two-Column Stage (Exact game-swarm-0.png layout: 3D Stage + Live VM Crew Rail) -->
+    <main class="ca-main">
+      <!-- Left: Optical 3D Cyber Range inside clean B3IQ container card -->
+      <section class="b3-card ca-stage-card" data-kind="box" aria-label="Live 3D optical cyber range">
+        <div class="b3-panel-head ca-stage-head">
+          <div class="ca-stage-head-left">
+            <h2 class="b3-heading" id="stage-title">FinTech Payments API</h2>
+            <span class="b3-label tabular-nums" id="stage-sub">Ready · 25 Firecracker VMs vs. Railway Cloud</span>
           </div>
-
-          <div class="proof-head-right">
-            <select id="history-select" class="pill-select pill-select-sm" aria-label="Past battle runs">
-              <option value="">Runs</option>
-            </select>
-
-            <div class="pill-seg pill-seg-sm" id="proof-tabs" role="tablist" aria-label="Proof inspector tabs">
-              <button type="button" role="tab" data-tab="exploits" aria-selected="true" class="active">Exploits</button>
-              <button type="button" role="tab" data-tab="diff" aria-selected="false">Patch &amp; WAF</button>
-              <button type="button" role="tab" data-tab="log" aria-selected="false">Live Log</button>
-              <button type="button" role="tab" data-tab="infra" aria-selected="false">VM Receipts</button>
-            </div>
-
-            <button type="button" id="proof-close-btn" class="pill-icon pill-icon-sm" aria-label="Close proof drawer" title="Close">
-              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
-                <path d="M4 4l8 8M12 4l-8 8" />
+          <div class="ca-stage-head-right">
+            <span class="b3-pill tabular-nums" data-tone="quiet" id="stage-phase-pill">Standby</span>
+            <button type="button" id="replay-btn" class="b3-btn b3-btn-raised" data-size="sm" disabled title="Replay exact recorded timestamps at 1/4 speed">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2.8 8a5.2 5.2 0 1 0 1.4-3.5" />
+                <path d="M2.6 2.2v2.8h2.8" />
               </svg>
+              <span id="replay-btn-label">Replay ¼×</span>
             </button>
           </div>
         </div>
 
-        <div class="proof-body">
-          <div class="proof-pane" id="pane-exploits">
-            <div class="exploit-grid" id="exploit-list"></div>
-          </div>
+        <div class="ca-canvas-wrap" id="stage-wrap">
+          <canvas id="arena-canvas" aria-label="Interactive 60fps 3D optical cyber range"></canvas>
+          <svg class="leader-svg" id="leader-svg" aria-hidden="true"></svg>
+          <div class="leader-labels" id="leader-labels" aria-hidden="true"></div>
+          <div class="optical-tooltip" id="arena-tooltip" hidden></div>
+        </div>
 
-          <div class="proof-pane" id="pane-diff" hidden>
-            <div class="diff-bar">
-              <span class="mono diff-meta" id="diff-meta">service.py · verified inside isolated Firecracker COW microVM</span>
-              <button type="button" id="copy-diff-btn" class="pill-ghost pill-ghost-sm">Copy Diff</button>
-            </div>
-            <pre class="diff-view mono" id="diff-view">Launch a battle to inspect the verified winning patch diff.</pre>
-            <div class="waf-strip" id="waf-strip" hidden>
-              <span class="waf-label">Compiled edge &amp; kernel rules</span>
-              <div class="waf-chips mono" id="waf-rules"></div>
-            </div>
-          </div>
+        <div class="ca-stage-foot">
+          <span class="b3-label" id="stage-foot-left">Drag to orbit · Click dome after seal to inject a live Railway zero-day</span>
+          <span class="b3-label mono tabular-nums" id="stage-foot-right">egress: deny · Qwen 3.5 9B</span>
+        </div>
+      </section>
 
-          <div class="proof-pane" id="pane-log" hidden>
-            <div class="log-list" id="feed-list">
-              <div class="empty-note">Launch a battle to stream live Railway attack turns and B3IQ Firecracker events.</div>
-            </div>
+      <!-- Right: Live Firecracker Swarm & Railway Action Rail (Exact game-swarm Studio Crew aesthetic!) -->
+      <aside class="b3-card ca-rail-card" data-kind="box" aria-label="Live Firecracker microVMs and Red Team turns">
+        <div class="b3-panel-head">
+          <div>
+            <h2 class="b3-heading">Live swarm &amp; turns</h2>
+            <span class="b3-label tabular-nums" id="rail-sub">Click any microVM pip to inspect its sandbox</span>
           </div>
+          <span class="b3-pill tabular-nums" data-tone="quiet" id="rail-vm-pill">0 / 25 VMs</span>
+        </div>
 
-          <div class="proof-pane" id="pane-infra" hidden>
-            <pre class="infra-body mono" id="infra-body">Run a battle to inspect Firecracker sandbox IDs, COW fork wave timings, Railway replica metadata, and USD metering.</pre>
+        <div class="ca-rail-body">
+          <!-- 4 Clickable Blue Firecracker Squads with real sbx_ pips -->
+          <div class="ca-squads" id="squad-list"></div>
+
+          <!-- Hairline divider into Live External Red Team Turns -->
+          <div class="ca-red-section">
+            <div class="ca-section-bar">
+              <span class="b3-group-label" id="red-rail-title">External Red Team (Railway)</span>
+              <span class="b3-label mono tabular-nums" id="red-rail-host">production</span>
+            </div>
+            <ul class="b3-rows ca-red-rows" id="red-turn-list">
+              <li class="ca-red-empty">Launch a battle to watch Railway fire 4 live HTTPS attack turns.</li>
+            </ul>
+          </div>
+        </div>
+      </aside>
+    </main>
+
+    <!-- ── OODA Race & MicroVM Inspector (Exact microvm-swarm-0.png bottom card!) -->
+    <section class="b3-card ca-inspector-card" data-kind="box" aria-label="OODA timeline and MicroVM inspector">
+      <div class="b3-panel-head ca-insp-head">
+        <div class="ca-insp-title-group">
+          <h2 class="b3-heading">Verification &amp; inspector</h2>
+          <span class="b3-label mono tabular-nums" id="insp-context">OODA race · shared millisecond clock</span>
+        </div>
+        <div class="b3-tabs" id="proof-tabs" role="tablist" aria-label="Inspector views">
+          <button type="button" role="tab" data-tab="timeline" aria-selected="true" class="active">OODA race</button>
+          <button type="button" role="tab" data-tab="exploits" aria-selected="false">Exploits</button>
+          <button type="button" role="tab" data-tab="vm" aria-selected="false">VM terminal</button>
+          <button type="button" role="tab" data-tab="diff" aria-selected="false">Patch &amp; WAF</button>
+          <button type="button" role="tab" data-tab="receipts" aria-selected="false">Receipts</button>
+        </div>
+      </div>
+
+      <div class="ca-insp-body">
+        <!-- Tab 1: D3.js OODA Race Timeline -->
+        <div class="ca-pane" id="pane-timeline">
+          <div class="ca-d3-wrap">
+            <div id="ooda-chart" class="ca-ooda-chart" role="img" aria-label="D3 timeline comparing B3IQ seal speed and microVM completions against Railway attack turns"></div>
+            <div id="d3-tooltip" class="d3-tooltip" hidden></div>
           </div>
         </div>
 
-        <p class="proof-footnote">
-          Synthetic cyber range running isolated <code class="mono">egress: deny</code> Firecracker microVMs on B3IQ against a live external Railway container (<code class="mono" id="foot-red-host">b3-cyber-redteam-production.up.railway.app</code>). Identical <code class="mono">Qwen 3.5 9B</code> weights on both sides.
-        </p>
+        <!-- Tab 2: Live Exploit & Kernel Isolation Table (Exact microvm-swarm table!) -->
+        <div class="ca-pane" id="pane-exploits" hidden>
+          <table class="b3-table ca-ex-table">
+            <thead>
+              <tr>
+                <th>Attack vector</th>
+                <th>MITRE</th>
+                <th>Baseline</th>
+                <th>Patched VM</th>
+                <th>Evidence</th>
+              </tr>
+            </thead>
+            <tbody id="exploit-tbody"></tbody>
+          </table>
+        </div>
+
+        <!-- Tab 3: Selected MicroVM Terminal & Live Chronological Log -->
+        <div class="ca-pane" id="pane-vm" hidden>
+          <div class="ca-vm-split">
+            <div class="ca-vm-detail" id="vm-detail-box">
+              <div class="ca-vm-detail-head">
+                <strong id="vm-detail-title">Select a Firecracker microVM</strong>
+                <span class="b3-pill mono" data-tone="quiet" id="vm-detail-id">sbx_…</span>
+              </div>
+              <pre class="ca-terminal mono" id="vm-terminal-out">Click any square microVM pip in the right panel after a run to inspect its sandbox ID, executed Python command, test verdict, and egress isolation proof.</pre>
+            </div>
+
+            <div class="ca-log-wrap">
+              <div class="ca-sub-head">
+                <span class="b3-group-label">Chronological event log</span>
+                <span class="b3-label mono tabular-nums" id="log-count">0 events</span>
+              </div>
+              <ul class="b3-rows ca-log-rows" id="feed-list">
+                <li class="ca-red-empty">No events yet.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 4: Verified Patch Diff & Compiled WAF Rules -->
+        <div class="ca-pane" id="pane-diff" hidden>
+          <div class="ca-diff-bar">
+            <span class="b3-label mono" id="diff-meta">service.py · verified inside isolated Firecracker microVM</span>
+            <button type="button" id="copy-diff-btn" class="b3-btn b3-btn-raised" data-size="xs">Copy diff</button>
+          </div>
+          <pre class="ca-diff-view mono" id="diff-view">Launch a battle to inspect the verified winning patch diff.</pre>
+          <div class="ca-waf-strip" id="waf-strip" hidden>
+            <span class="b3-label">Compiled edge &amp; kernel rules</span>
+            <div class="ca-waf-chips mono" id="waf-rules"></div>
+          </div>
+        </div>
+
+        <!-- Tab 5: Raw Infrastructure & Wave Receipts -->
+        <div class="ca-pane" id="pane-receipts" hidden>
+          <pre class="ca-infra-body mono" id="infra-body">Run a battle to inspect Firecracker sandbox IDs, COW fork wave timings, Railway replica metadata, and USD metering.</pre>
+        </div>
       </div>
     </section>
+
+    <p class="b3-footnote">
+      Synthetic cyber range running isolated <code class="mono">egress: deny</code> Firecracker microVMs on B3IQ against a live external Railway container (<code class="mono" id="foot-red-host">b3-cyber-redteam-production.up.railway.app</code>). Identical <code class="mono">Qwen 3.5 9B</code> weights on both sides.
+    </p>
   </div>
+
+  <!-- ── Native B3IQ Walkthrough Dialog (Exact dashboard.md Modal spec: 16px, raised surface, 1px outside ring, 10% ink / 6px blur backdrop) -->
+  <dialog class="b3-dialog" id="guide-modal" aria-labelledby="guide-title" aria-describedby="guide-desc">
+    <div class="b3-dialog-inner">
+      <button type="button" class="b3-dialog-close" id="guide-close-btn" aria-label="Close">
+        <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <path d="M4 4l8 8M12 4l-8 8" />
+        </svg>
+      </button>
+
+      <div class="b3-dialog-head">
+        <h2 class="b3-dialog-title" id="guide-title">How Cyber Arena works</h2>
+        <p class="b3-dialog-desc" id="guide-desc">
+          A live Railway container attacks a vulnerable Python service while B3IQ forks 24–40 isolated Firecracker microVMs to patch, test, and seal it.
+        </p>
+      </div>
+
+      <ol class="b3-rows ca-guide-steps">
+        <li class="ca-guide-step">
+          <span class="ca-step-num tabular-nums">1</span>
+          <div>
+            <strong>External attacker on Railway</strong>
+            <p>A real container at <code class="mono">b3-cyber-redteam-production.up.railway.app</code> runs <code class="mono">Qwen 3.5 9B</code> and fires 4 live HTTPS turns (Recon, Foothold, Escalate, Exfil) across the public internet.</p>
+          </div>
+        </li>
+        <li class="ca-guide-step">
+          <span class="ca-step-num tabular-nums">2</span>
+          <div>
+            <strong>25–41 Firecracker microVMs on B3IQ</strong>
+            <p>B3IQ boots one warm <code class="mono">egress: deny</code> parent VM (~15 ms), forks 24 or 40 clones in parallel copy-on-write waves, runs the Python exploit and unit test suite inside every VM, and hot-swaps the winning patch in ~0.6 s.</p>
+          </div>
+        </li>
+        <li class="ca-guide-step">
+          <span class="ca-step-num tabular-nums">3</span>
+          <div>
+            <strong>Live verification as it runs</strong>
+            <p>Watch each microVM square and Railway turn stream live in the right panel. Click any microVM pip to inspect its real <code class="mono">sbx_</code> ID and Python output, replay the exact timestamps at ¼× speed, or click the sealed dome to inject a live zero-day.</p>
+          </div>
+        </li>
+      </ol>
+
+      <div class="b3-dialog-foot">
+        <button type="button" class="b3-btn b3-btn-raised" id="guide-explore-btn">Explore</button>
+        <button type="button" class="b3-btn b3-btn-brand" id="guide-launch-btn">Launch battle</button>
+      </div>
+    </div>
+  </dialog>
 
   <script type="module" src="/app.js"></script>
 </body>
