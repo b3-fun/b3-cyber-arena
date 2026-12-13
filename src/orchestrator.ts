@@ -83,14 +83,9 @@ const BLUE_SQUAD_ROLES: Record<SquadId, string[]> = {
   ],
 };
 
-/**
- * A failed model call is replaced with canned output so a battle can finish, which also hides the failure. Say so in
- * the logs, with the model and the status, so a wrong model id or a down node shows up there instead of only as
- * suspiciously uniform token counts.
- */
-function warnInferFailure(where: string, model: string, err: unknown): void {
-  const status = err instanceof B3IQError ? `HTTP ${err.status} ${err.code}` : err instanceof Error ? err.message : String(err);
-  console.warn(`[cyber-arena] ${where} model call failed (model=${model}): ${status}; using the canned fallback`);
+/** A failed model call's reason, for the log: the HTTP status and code when B3IQ answered. */
+function inferFailureReason(err: unknown): string {
+  return err instanceof B3IQError ? `HTTP ${err.status} ${err.code}` : err instanceof Error ? err.message : String(err);
 }
 
 function buildBlueRoster(size: SwarmSize): BlueRosterSlot[] {
@@ -177,6 +172,27 @@ export class CyberArenaOrchestrator {
 
   #untrackVm(id: string): void {
     this.#activeVms.delete(id);
+  }
+
+  /**
+   * A failed model call is replaced with canned output so a battle can finish, which also hides the failure. Count
+   * every one in metrics.infer_failures and log the first per battle, with the model and the reason, so a wrong model
+   * id or a down node shows up in the logs and not only as uniform token counts. #logInferFailures logs the total.
+   */
+  #noteInferFailure(battle: BattleRecord, where: string, model: string, reason: string): void {
+    battle.metrics.infer_failures = (battle.metrics.infer_failures ?? 0) + 1;
+    if (battle.metrics.infer_failures === 1) {
+      console.warn(
+        `[cyber-arena] battle ${battle.id}: ${where} model call failed (model=${model}): ${reason}; using the canned fallback`,
+      );
+    }
+  }
+
+  #logInferFailures(battle: BattleRecord): void {
+    const failures = battle.metrics.infer_failures ?? 0;
+    if (failures > 1) {
+      console.warn(`[cyber-arena] battle ${battle.id}: ${failures} model calls failed and used the canned fallback`);
+    }
   }
 
   getBattle(id: string): BattleRecord | null {
@@ -349,6 +365,7 @@ export class CyberArenaOrchestrator {
       winning_agent_id: null,
       winning_summary: "",
       metrics: {
+        infer_failures: 0,
         wall_clock_ms: 0,
         time_to_seal_ms: 0,
         red_avg_turn_ms: 0,
@@ -525,6 +542,7 @@ export class CyberArenaOrchestrator {
 
     battle.status = "sealed";
     battle.completed_at = new Date().toISOString();
+    this.#logInferFailures(battle);
     this.store.save(battle);
     this.#emit(battle.id, "battle_done", { battle });
   }
@@ -623,6 +641,8 @@ export class CyberArenaOrchestrator {
             est_cost_usd?: number;
             digest?: string;
             infer_ok?: boolean;
+            infer_error?: string | null;
+            model?: string;
             probe?: { result?: { outcome?: string } };
           };
           const probeOutcome = data.probe?.result?.outcome as RedTurnRecord["outcome"] | undefined;
@@ -635,6 +655,10 @@ export class CyberArenaOrchestrator {
                   ? "RECON"
                   : "FOOTHOLD";
           const serverTotal = Number(data.total_turn_ms || 0);
+          const inferError = data.infer_ok === false ? String(data.infer_error || "infer_failed") : undefined;
+          if (inferError !== undefined) {
+            this.#noteInferFailure(battle, "Railway red team", String(data.model || "REDTEAM_INFER_MODEL"), inferError);
+          }
           return {
             turn_index: turnIndex,
             stage,
@@ -652,12 +676,13 @@ export class CyberArenaOrchestrator {
             probe_ms: roundMs(Number(data.probe_ms || 0)),
             network_rtt_ms: roundMs(Math.max(0, totalRoundTripMs - serverTotal)),
             total_turn_ms: totalRoundTripMs,
-            prompt_tokens: Number(data.prompt_tokens || 140),
-            completion_tokens: Number(data.completion_tokens || 75),
+            prompt_tokens: Number(data.prompt_tokens ?? 0),
+            completion_tokens: Number(data.completion_tokens ?? 0),
             est_cost_usd: Number(data.est_cost_usd || 0.00022),
             digest: String(data.digest || crypto.randomBytes(6).toString("hex")),
             timestamp: new Date().toISOString(),
             ...(typeof data.infer_ok === "boolean" ? { infer_ok: data.infer_ok } : {}),
+            ...(inferError !== undefined ? { infer_error: inferError } : {}),
           };
         }
       } catch {
@@ -691,7 +716,7 @@ export class CyberArenaOrchestrator {
       })
       .catch((err: unknown) => {
         inferOk = false;
-        warnInferFailure("red team (local fair fight)", this.config.model, err);
+        this.#noteInferFailure(battle, "red team (local fair fight)", this.config.model, inferFailureReason(err));
         return {
           content: "",
           duration_ms: 280,
@@ -902,7 +927,7 @@ export class CyberArenaOrchestrator {
                   })
                   .catch((err: unknown) => {
                     inferOk = false;
-                    warnInferFailure(`blue agent ${agentRec.id}`, this.config.model, err);
+                    this.#noteInferFailure(battle, `blue agent ${agentRec.id}`, this.config.model, inferFailureReason(err));
                     return {
                       content: "",
                       duration_ms: 140,
@@ -1214,6 +1239,7 @@ export class CyberArenaOrchestrator {
     battle.metrics.verdict_headline = `SEALED in ${(battle.metrics.time_to_seal_ms / 1000).toFixed(2)}s · ${battle.metrics.vms_spawned} VMs · 4/4 exploits blocked · 0 B exfiltrated`;
     battle.status = "sealed";
     battle.completed_at = new Date().toISOString();
+    this.#logInferFailures(battle);
     this.store.save(battle);
     this.#emit(battle.id, "battle_done", { battle });
   }

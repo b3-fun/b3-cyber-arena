@@ -5,7 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createApp } from "../src/app.ts";
-import { HttpB3IQClient } from "../src/b3iq.ts";
+import { B3IQError, HttpB3IQClient } from "../src/b3iq.ts";
+import type { B3IQClient } from "../src/b3iq.ts";
 import { loadConfig } from "../src/config.ts";
 import { BattleStore } from "../src/db.ts";
 import { CyberArenaOrchestrator } from "../src/orchestrator.ts";
@@ -165,4 +166,57 @@ test("the Railway red team falls back to the same model as the blue swarm", () =
   const server = fs.readFileSync(new URL("../redteam-service/server.mjs", import.meta.url), "utf8");
   const fallback = /process\.env\.REDTEAM_INFER_MODEL\s*\|\|\s*"([^"]+)"/.exec(server)?.[1];
   assert.equal(fallback, loadConfig({}, []).model);
+});
+
+test("a live injected wave whose model call fails records infer_ok false and warns once with the model id", async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "cyber-arena-infer-fail-"));
+  // A sealed battle to inject into, made by a demo run in its own store.
+  const demoCfg = loadConfig({ DATA_DIR: path.join(tmpDir, "demo"), DEMO_MODE: "1" }, []);
+  fs.mkdirSync(demoCfg.dataDir, { recursive: true });
+  const demoStore = new BattleStore(demoCfg.dbPath);
+  const liveCfg = loadConfig({ DATA_DIR: path.join(tmpDir, "live"), DEMO_MODE: "0" }, []);
+  fs.mkdirSync(liveCfg.dataDir, { recursive: true });
+  const liveStore = new BattleStore(liveCfg.dbPath);
+  try {
+    const demo = new CyberArenaOrchestrator(demoCfg, new HttpB3IQClient(demoCfg), demoStore);
+    const started = demo.startBattle({ scenario_id: "fintech-payments", swarm_size: 24, opponent_mode: "railway" });
+    let sealed = null;
+    for (let i = 0; i < 200 && !sealed; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      const b = demo.getBattle(started.id);
+      if (b?.status === "sealed") sealed = b;
+    }
+    assert.ok(sealed, "demo battle must seal");
+    liveStore.save(structuredClone(sealed));
+
+    // Live mode, no Railway red team: the injected turn runs the local fair fight, whose model call fails.
+    assert.equal(liveCfg.redteamUrl, null);
+    let sandboxes = 0;
+    const client: B3IQClient = {
+      createSandbox: async () => ({ sandbox: { id: `sbx_fake_${++sandboxes}`, status: "running" }, duration_ms: 1 }),
+      writeFiles: async () => {},
+      forkSandbox: async () => ({ sandboxes: [], server_timing: [], duration_ms: 1 }),
+      execCommand: async () => ({ exit_code: 0, signal: null, timed_out: false, stdout: "{}", stderr: "", duration_ms: 1 }),
+      deleteSandbox: async () => {},
+      chatCompletion: async () => {
+        throw new B3IQError(404, "model_not_found", "no model b3iq/default on this node");
+      },
+    };
+    const warn = t.mock.method(console, "warn", () => {});
+    const live = new CyberArenaOrchestrator(liveCfg, client, liveStore);
+    const after = await live.injectWave(sealed.id);
+
+    const turn = after.red_turns[after.red_turns.length - 1]!;
+    assert.equal(turn.infer_ok, false);
+    assert.equal(after.metrics.infer_failures, 1);
+    assert.equal(sandboxes, 1, "the verifier sandbox ran");
+    assert.equal(warn.mock.callCount(), 1);
+    const line = String(warn.mock.calls[0]!.arguments[0]);
+    assert.ok(line.includes(`model=${liveCfg.model}`), line);
+    assert.ok(line.includes("HTTP 404 model_not_found"), line);
+  } finally {
+    demoStore.close();
+    liveStore.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

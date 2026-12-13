@@ -60,6 +60,8 @@ export interface RedTurnRecord {
   finished_offset_ms?: number;
   /** False when the turn's model call failed and its text is the canned fallback. */
   infer_ok?: boolean;
+  /** Why the Railway red team's model call failed, as that service reported it. */
+  infer_error?: string;
 }
 
 export interface BlueAgentRecord {
@@ -119,6 +121,8 @@ export interface BattleMetrics {
   blue_completion_tokens: number;
   red_prompt_tokens: number;
   red_completion_tokens: number;
+  /** Model calls (red and blue) that failed and fell back to canned output. Absent on battles stored before it. */
+  infer_failures?: number;
   egress_deny_verified: boolean;
   winner: "BLUE_SWARM" | "RED_TEAM";
   verdict_headline: string;
