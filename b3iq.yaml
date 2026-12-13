@@ -4,7 +4,7 @@ description: Cyber Arena — Live External Railway Red Team vs. B3IQ Blue Defens
 
 infer:
   models:
-    - id: b3os/default
+    - id: b3iq/default
       kind: chat
 
 sandboxes:
@@ -26,7 +26,7 @@ services:
     command: [node, src/server.ts]
     env:
       DATA_DIR: /tmp/cyber-arena-data
-      B3IQ_MODEL: b3os/default
+      B3IQ_MODEL: b3iq/default
       SANDBOX_TEMPLATE: code-interpreter
       SANDBOX_VCPU: "1"
       SANDBOX_MEMORY_MIB: "512"
@@ -44,7 +44,7 @@ services:
     vcpu: 1
     memory_mib: 512
     uses:
-      - model/b3os/default
+      - model/b3iq/default
       - sandbox/defender
     grant:
       spend_cap_usd: 15

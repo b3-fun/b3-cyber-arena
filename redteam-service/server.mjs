@@ -6,7 +6,7 @@ const RAILWAY_REGION = process.env.RAILWAY_REGION || process.env.RAILWAY_ENVIRON
 const RAILWAY_REPLICA = process.env.RAILWAY_REPLICA_ID || crypto.randomUUID().slice(0, 8);
 const RAILWAY_SERVICE = process.env.RAILWAY_SERVICE_NAME || "b3-cyber-redteam";
 const INFER_URL = (process.env.REDTEAM_INFER_URL || "https://api.b3iq.org/v1/infer/chat/completions").trim();
-const INFER_MODEL = (process.env.REDTEAM_INFER_MODEL || "b3os/default").trim();
+const INFER_MODEL = (process.env.REDTEAM_INFER_MODEL || "b3iq/default").trim();
 const INFER_KEY = (process.env.REDTEAM_INFER_API_KEY || "").trim();
 const ALLOWED_RANGE_HOST = /^https:\/\/[a-z0-9-]+\.b3iq\.app\/api\/range\/[a-zA-Z0-9_-]+\/probe$/;
 
