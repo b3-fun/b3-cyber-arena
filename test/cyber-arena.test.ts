@@ -160,3 +160,9 @@ test("b3iq.yaml names the config's default model everywhere it names one", () =>
   assert.ok(grants.length > 0, "services[].uses model/...");
   assert.deepEqual([...new Set([...env, ...grants])], [model]);
 });
+
+test("the Railway red team falls back to the same model as the blue swarm", () => {
+  const server = fs.readFileSync(new URL("../redteam-service/server.mjs", import.meta.url), "utf8");
+  const fallback = /process\.env\.REDTEAM_INFER_MODEL\s*\|\|\s*"([^"]+)"/.exec(server)?.[1];
+  assert.equal(fallback, loadConfig({}, []).model);
+});

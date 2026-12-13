@@ -58,6 +58,8 @@ export interface RedTurnRecord {
   timestamp: string;
   started_offset_ms?: number;
   finished_offset_ms?: number;
+  /** False when the turn's model call failed and its text is the canned fallback. */
+  infer_ok?: boolean;
 }
 
 export interface BlueAgentRecord {
@@ -79,6 +81,8 @@ export interface BlueAgentRecord {
   completion_tokens: number;
   started_offset_ms?: number;
   finished_offset_ms?: number;
+  /** False when the agent's model call failed and its action and token counts are the canned fallback. */
+  infer_ok?: boolean;
 }
 
 export interface WaveReceipt {

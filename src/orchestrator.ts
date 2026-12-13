@@ -83,6 +83,16 @@ const BLUE_SQUAD_ROLES: Record<SquadId, string[]> = {
   ],
 };
 
+/**
+ * A failed model call is replaced with canned output so a battle can finish, which also hides the failure. Say so in
+ * the logs, with the model and the status, so a wrong model id or a down node shows up there instead of only as
+ * suspiciously uniform token counts.
+ */
+function warnInferFailure(where: string, model: string, err: unknown): void {
+  const status = err instanceof B3IQError ? `HTTP ${err.status} ${err.code}` : err instanceof Error ? err.message : String(err);
+  console.warn(`[cyber-arena] ${where} model call failed (model=${model}): ${status}; using the canned fallback`);
+}
+
 function buildBlueRoster(size: SwarmSize): BlueRosterSlot[] {
   const counts: Record<SquadId, number> =
     size === 40
@@ -612,6 +622,7 @@ export class CyberArenaOrchestrator {
             completion_tokens?: number;
             est_cost_usd?: number;
             digest?: string;
+            infer_ok?: boolean;
             probe?: { result?: { outcome?: string } };
           };
           const probeOutcome = data.probe?.result?.outcome as RedTurnRecord["outcome"] | undefined;
@@ -646,6 +657,7 @@ export class CyberArenaOrchestrator {
             est_cost_usd: Number(data.est_cost_usd || 0.00022),
             digest: String(data.digest || crypto.randomBytes(6).toString("hex")),
             timestamp: new Date().toISOString(),
+            ...(typeof data.infer_ok === "boolean" ? { infer_ok: data.infer_ok } : {}),
           };
         }
       } catch {
@@ -654,6 +666,7 @@ export class CyberArenaOrchestrator {
     }
 
     // MODE B: Equal-Speed Fair Fight (runs Red Team locally on B3IQ at identical inference speed!)
+    let inferOk = true;
     const infer = await this.client
       .chatCompletion({
         model: this.config.model,
@@ -676,13 +689,17 @@ export class CyberArenaOrchestrator {
           },
         ],
       })
-      .catch(() => ({
-        content: "",
-        duration_ms: 280,
-        prompt_tokens: 110,
-        completion_tokens: 60,
-        model: this.config.model,
-      }));
+      .catch((err: unknown) => {
+        inferOk = false;
+        warnInferFailure("red team (local fair fight)", this.config.model, err);
+        return {
+          content: "",
+          duration_ms: 280,
+          prompt_tokens: 110,
+          completion_tokens: 60,
+          model: this.config.model,
+        };
+      });
 
     let parsed: Record<string, string> = {};
     try {
@@ -719,6 +736,7 @@ export class CyberArenaOrchestrator {
       }),
       digest: crypto.randomBytes(6).toString("hex"),
       timestamp: new Date().toISOString(),
+      infer_ok: inferOk,
     };
   }
 
@@ -863,6 +881,7 @@ export class CyberArenaOrchestrator {
               agentRec.started_offset_ms = roundMs(aStart - battleStart);
 
               // Co-located fast inference call (16-wide concurrency pool)
+              let inferOk = true;
               const llm = await inferSem.run(() =>
                 this.client
                   .chatCompletion({
@@ -881,15 +900,20 @@ export class CyberArenaOrchestrator {
                       },
                     ],
                   })
-                  .catch(() => ({
-                    content: "",
-                    duration_ms: 140,
-                    prompt_tokens: 75,
-                    completion_tokens: 32,
-                    model: this.config.model,
-                  })),
+                  .catch((err: unknown) => {
+                    inferOk = false;
+                    warnInferFailure(`blue agent ${agentRec.id}`, this.config.model, err);
+                    return {
+                      content: "",
+                      duration_ms: 140,
+                      prompt_tokens: 75,
+                      completion_tokens: 32,
+                      model: this.config.model,
+                    };
+                  }),
               );
 
+              agentRec.infer_ok = inferOk;
               agentRec.prompt_tokens = llm.prompt_tokens;
               agentRec.completion_tokens = llm.completion_tokens;
               let llmAction = `${slot.role} verified containment`;
