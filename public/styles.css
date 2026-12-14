@@ -865,4 +865,70 @@ html[data-theme="dark"] .b3-dialog-inner {
   .ca-brand-sub {
     display: none;
   }
+  #pane-exploits {
+    overflow-x: auto;
+  }
+  .ca-topbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 8px;
+    padding: 10px;
+  }
+  .ca-topbar .b3-topbar-left,
+  .ca-topbar .b3-topbar-right {
+    display: contents;
+  }
+  .ca-topbar .b3-vdiv {
+    display: none;
+  }
+  .ca-topbar .b3-status-inline {
+    grid-area: 1 / 2 / 2 / 4;
+    justify-self: end;
+  }
+  #scale-seg {
+    grid-column: 2 / 4;
+  }
+  .ca-scenarios {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+  .ca-sc-btn {
+    justify-content: center;
+    padding-inline: 6px;
+  }
+  .ca-runs-panel {
+    left: 0;
+    right: auto;
+  }
+  .ca-topbar .b3-seg > button {
+    flex: auto;
+    padding-inline: 6px;
+  }
+  .ca-insp-head .b3-tabs,
+  .ca-launch-actions {
+    width: 100%;
+    height: auto;
+    flex-wrap: wrap;
+  }
+  .ca-insp-head .b3-tabs > button,
+  .ca-launch-actions > button {
+    flex: auto;
+    min-height: 32px;
+  }
+  .b3-dialog-inner {
+    overflow-wrap: anywhere;
+    max-height: calc(100dvh - 32px);
+    overflow-y: auto;
+  }
+  .b3-dialog-foot {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 384px) {
+  #opponent-seg,
+  #scale-seg {
+    grid-column: 1 / -1;
+  }
 }
