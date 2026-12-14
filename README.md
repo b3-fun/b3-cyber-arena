@@ -28,7 +28,7 @@
   <a href="https://b3iq.org/platform/templates">All Templates</a>
 </p>
 
-Pits a real external Red Team service hosted on Railway (`b3-cyber-redteam-production.up.railway.app`) against a co-located 25-to-41 Firecracker microVM Blue Defense Swarm on B3IQ, holding model weights identical (`Qwen 3.5 9B FP8`). In live cross-cloud battles, B3IQ boots the target snapshot, reproduces all baseline exploits, COW-forks 4 defense squads, verifies `6/6` unit tests plus `4/4` blocked exploits inside `egress: deny` kernels, and seals the live range in `0.52–0.59 s` for `<$0.002` — before Railway's first attack turn finishes its public-internet round trip.
+Pits a real external Red Team service hosted on Railway (`b3-cyber-redteam-production.up.railway.app`) against a co-located 25-to-41 Firecracker microVM Blue Defense Swarm on B3IQ. In live cross-cloud battles, B3IQ boots the target snapshot, reproduces all baseline exploits, COW-forks 4 defense squads, verifies `6/6` unit tests plus `4/4` blocked exploits inside `egress: deny` kernels, and seals the live range in `0.52–0.59 s` — before Railway's first attack turn finishes its public-internet round trip.
 
 <p align="center">
   <img src="./assets/preview.png" alt="Cyber Arena live on B3IQ — External Railway Red Team vs 25 Firecracker Blue Defense VMs" width="880" />
@@ -56,7 +56,7 @@ Pits a real external Red Team service hosted on Railway (`b3-cyber-redteam-produ
   <img src="./assets/stack-comparison.png" alt="Live Red Team (Railway) vs. Blue Defense Swarm (B3IQ)" width="880" />
 </p>
 
-<p align="center"><em>Same Qwen 3.5 9B FP8 weights on both sides, zero synthetic sleep timers. Toggle <code>Fair Fight (Equal Speed)</code> in the UI to run both sides on B3IQ speed and test pure COW swarm parallelism. Full methodology in <a href="https://github.com/b3-fun/b3-platform-benchmarks">b3-fun/b3-platform-benchmarks</a>.</em></p>
+<p align="center"><em>Toggle <code>Fair Fight (Equal Speed)</code> in the UI to run both sides on B3IQ speed and test pure COW swarm parallelism. Full methodology in <a href="https://github.com/b3-fun/b3-platform-benchmarks">b3-fun/b3-platform-benchmarks</a>.</em></p>
 
 <details>
 <summary><strong>View live measured Railway vs. B3IQ battle telemetry</strong></summary>
@@ -69,9 +69,14 @@ Pits a real external Red Team service hosted on Railway (`b3-cyber-redteam-produ
 | **Average OODA turn latency** | **`311 ms`** (co-located bus) | **`286 ms`** (co-located bus) | `669 – 1,081 ms` (public WAN) |
 | **Firecracker COW fork wave (8 VMs)** | **`76 – 189 ms`** (`143 ms` avg) | **`142 ms`** avg (`5×8` waves) | Single sequential container |
 | **Exploits proved & sealed** | **`4/4` blocked · `6/6` tests** | **`4/4` blocked · `6/6` tests** | `0 B` exfiltrated (`egress: deny` RST) |
-| **Metered run cost** | **`$0.0009`** (`25/25` VMs cleaned) | **`$0.0019`** (`41/41` VMs cleaned) | `$0.0009` (`4` turns) |
 
 </details>
+
+## Reading model receipts
+
+Both clients request `b3iq/default` by default. If that alias returns HTTP 404 with `model_not_available`, they try `b3os/default` once within the original timeout. Other models and errors never switch. In live receipts, check the model requested on the successful attempt and the model returned by the provider. A completed run can include canned output. Check `metrics.infer_failures` and each call’s `infer_ok`.
+
+The inference estimate covers both sides at illustrative rates of $0.10 per million input tokens and $0.30 per million output tokens. It excludes VMs and hosting. Only successful calls reporting both counts contribute to `blue_cost_usd` and `red_cost_usd`. The dashboard shows the reported subtotal alongside missing and failed counts. `metrics.usage_reported` and `metrics.usage_unreported` count calls separately from failures. Older Railway responses lack usage provenance and count as unreported. Simulations and old snapshots show no estimate. Check your provider’s invoice for actual charges.
 
 ## Quickstart
 

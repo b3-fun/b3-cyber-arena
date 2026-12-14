@@ -7,6 +7,7 @@ import test from "node:test";
 import { createApp } from "../src/app.ts";
 import { B3IQError, HttpB3IQClient } from "../src/b3iq.ts";
 import type { B3IQClient } from "../src/b3iq.ts";
+import { recordUsage } from "../src/usage.ts";
 import { loadConfig } from "../src/config.ts";
 import { BattleStore } from "../src/db.ts";
 import { CyberArenaOrchestrator } from "../src/orchestrator.ts";
@@ -168,7 +169,7 @@ test("the Railway red team falls back to the same model as the blue swarm", () =
   assert.equal(fallback, loadConfig({}, []).model);
 });
 
-test("a live injected wave whose model call fails records infer_ok false and warns once with the model id", async (t) => {
+test("injected wave logs the first fallback and persists only confirmed local or Railway usage", async (t) => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "cyber-arena-infer-fail-"));
   // A sealed battle to inject into, made by a demo run in its own store.
   const demoCfg = loadConfig({ DATA_DIR: path.join(tmpDir, "demo"), DEMO_MODE: "1" }, []);
@@ -187,7 +188,7 @@ test("a live injected wave whose model call fails records infer_ok false and war
       if (b?.status === "sealed") sealed = b;
     }
     assert.ok(sealed, "demo battle must seal");
-    liveStore.save(structuredClone(sealed));
+    liveStore.save({ ...structuredClone(sealed), mode: "live", opponent_mode: "railway" });
 
     // Live mode, no Railway red team: the injected turn runs the local fair fight, whose model call fails.
     assert.equal(liveCfg.redteamUrl, null);
@@ -209,14 +210,118 @@ test("a live injected wave whose model call fails records infer_ok false and war
     const turn = after.red_turns[after.red_turns.length - 1]!;
     assert.equal(turn.infer_ok, false);
     assert.equal(after.metrics.infer_failures, 1);
+    assert.equal(turn.usage_reported, false);
+    assert.deepEqual([turn.prompt_tokens, turn.completion_tokens, turn.est_cost_usd], [0, 0, 0]);
+    assert.deepEqual([after.metrics.usage_reported, after.metrics.usage_unreported], [0, 0]);
+    assert.deepEqual([after.metrics.red_cost_usd, after.metrics.blue_cost_usd], [0, 0]);
     assert.equal(sandboxes, 1, "the verifier sandbox ran");
     assert.equal(warn.mock.callCount(), 1);
     const line = String(warn.mock.calls[0]!.arguments[0]);
     assert.ok(line.includes(`model=${liveCfg.model}`), line);
     assert.ok(line.includes("HTTP 404 model_not_found"), line);
+
+    // A legacy external adapter manufactured nonzero counts even when the provider omitted them.
+    const railway = new CyberArenaOrchestrator({ ...liveCfg, redteamUrl: "https://example.invalid" }, client, liveStore);
+    const responses = [
+      { infer_ok: true, prompt_tokens: 120, completion_tokens: 65, est_cost_usd: 1 },
+      { infer_ok: false, usage_reported: true, prompt_tokens: 999, completion_tokens: 999, est_cost_usd: 1 },
+      { infer_ok: true, usage_reported: true, prompt_tokens: 50, completion_tokens: 10, est_cost_usd: 1 },
+    ];
+    t.mock.method(globalThis, "fetch", async () => Response.json(responses.shift()));
+    for (let i = 0; i < 3; i++) await railway.injectWave(sealed.id);
+    const persisted = liveStore.get(sealed.id)!;
+    assert.deepEqual(persisted.red_turns.slice(-3).map((turn) => turn.usage_reported), [false, false, true]);
+    assert.equal(persisted.metrics.infer_failures, 2);
+    assert.equal(persisted.metrics.usage_unreported, 1);
+    assert.equal(persisted.metrics.usage_reported, 1);
+    assert.equal(persisted.metrics.red_cost_usd, 0.000008);
   } finally {
     demoStore.close();
     liveStore.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("default model retries only the unavailable alias once, sharing the original timeout", async (t) => {
+  const client = new HttpB3IQClient(loadConfig({}, []));
+  const chat = (model = "b3iq/default") => client.chatCompletion({ model, messages: [], temperature: 0 });
+  const requests: RequestInit[] = [];
+  let replies: Response[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    requests.push(init);
+    const response = replies.shift();
+    assert.ok(response, "unexpected request");
+    return response;
+  });
+
+  for (const body of [{ error: { code: "model_not_available" } }, { code: "model_not_available" }, { error: "model_not_available" }]) {
+    requests.length = 0;
+    replies = [
+      Response.json(body, { status: 404 }),
+      Response.json({ usage: { prompt_tokens: 0, completion_tokens: 0 } }, { headers: { "x-b3os-model": "actual" } }),
+    ];
+    const result = await chat();
+    assert.deepEqual(requests.map((r) => JSON.parse(String(r.body)).model), ["b3iq/default", "b3os/default"]);
+    assert.ok(requests[0].signal);
+    assert.equal(requests[0].signal, requests[1].signal);
+    assert.equal(result.model, "actual");
+    assert.equal(result.request_model, "b3os/default");
+    assert.equal(result.usage_reported, true);
+    assert.deepEqual([result.prompt_tokens, result.completion_tokens], [0, 0]);
+  }
+
+  const unavailable = () => Response.json({ code: "model_not_available" }, { status: 404 });
+  requests.length = 0;
+  replies = [unavailable(), unavailable()];
+  await assert.rejects(chat(), { code: "model_not_available" });
+  assert.equal(requests.length, 2);
+
+  for (const [model, response] of [
+    ["b3iq/custom", unavailable()],
+    ["b3os/default", unavailable()],
+    ["b3iq/default", Response.json({ code: "not_found" }, { status: 404 })],
+    ["b3iq/default", new Response("Missing route", { status: 404 })],
+    ...[401, 403, 429, 503].map((status) => ["b3iq/default", Response.json({ code: "model_not_available" }, { status })] as const),
+  ] as const) {
+    requests.length = 0;
+    replies = [response];
+    await assert.rejects(chat(model), { status: response.status });
+    assert.equal(requests.length, 1);
+  }
+
+  requests.length = 0;
+  replies = [Response.json({ model: "current" })];
+  const missing = await chat();
+  assert.equal(missing.model, "current");
+  assert.equal(missing.usage_reported, false);
+  assert.equal(requests.length, 1);
+});
+
+test("costs use only explicitly reported token pairs and exclude failures and legacy Railway placeholders", () => {
+  const metrics = {
+    blue_prompt_tokens: 0, blue_completion_tokens: 0, blue_cost_usd: 0,
+    red_prompt_tokens: 0, red_completion_tokens: 0, red_cost_usd: 0,
+    usage_reported: 0, usage_unreported: 0,
+  };
+  const reported = { usage_reported: true, prompt_tokens: 250, completion_tokens: 50 };
+  const legacy = { prompt_tokens: 120, completion_tokens: 65, est_cost_usd: 0.01 };
+  const failed = recordUsage(metrics, "blue", false, reported);
+  assert.equal(failed.est_cost_usd, 0);
+  assert.equal(failed.usage_reported, false);
+  recordUsage(metrics, "red", true, legacy);
+  recordUsage(metrics, "red", undefined, reported);
+  recordUsage(metrics, "red", true, { ...reported, completion_tokens: undefined });
+  recordUsage(metrics, "blue", true, { ...reported, prompt_tokens: -1 });
+  recordUsage(metrics, "blue", true, { ...reported, completion_tokens: 1.5 });
+  assert.equal(metrics.usage_unreported, 5);
+  assert.equal(metrics.usage_reported, 0);
+  assert.equal(metrics.blue_cost_usd + metrics.red_cost_usd, 0);
+  recordUsage(metrics, "red", true, reported);
+  recordUsage(metrics, "red", true, reported);
+  recordUsage(metrics, "blue", true, reported);
+  assert.equal(metrics.usage_reported, 3);
+  assert.equal(metrics.blue_cost_usd, 0.00004);
+  assert.equal(metrics.red_cost_usd, 0.00008);
+  assert.equal(metrics.red_prompt_tokens, 500);
+  assert.equal(metrics.red_completion_tokens, 100);
 });

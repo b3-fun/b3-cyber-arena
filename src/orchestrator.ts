@@ -3,9 +3,9 @@ import { EventEmitter } from "node:events";
 import {
   type B3IQClient,
   B3IQError,
-  estimateRunCostUsd,
   roundMs,
 } from "./b3iq.ts";
+import { recordUsage } from "./usage.ts";
 import type { AppConfig } from "./config.ts";
 import { buildUnifiedDiff } from "./diff.ts";
 import type { BattleStore } from "./db.ts";
@@ -177,7 +177,7 @@ export class CyberArenaOrchestrator {
   /**
    * A failed model call is replaced with canned output so a battle can finish, which also hides the failure. Count
    * every one in metrics.infer_failures and log the first per battle, with the model and the reason, so a wrong model
-   * id or a down node shows up in the logs and not only as uniform token counts. #logInferFailures logs the total.
+   * id or a down node shows up in the logs. #logInferFailures logs the total.
    */
   #noteInferFailure(battle: BattleRecord, where: string, model: string, reason: string): void {
     battle.metrics.infer_failures = (battle.metrics.infer_failures ?? 0) + 1;
@@ -366,6 +366,8 @@ export class CyberArenaOrchestrator {
       winning_summary: "",
       metrics: {
         infer_failures: 0,
+        usage_reported: 0,
+        usage_unreported: 0,
         wall_clock_ms: 0,
         time_to_seal_ms: 0,
         red_avg_turn_ms: 0,
@@ -442,7 +444,7 @@ export class CyberArenaOrchestrator {
     const turnIdx = battle.red_turns.length + 1;
     const redTurn = await this.#runSingleRedTurn(battle, scenario, "escalate", turnIdx, targetNode);
     battle.red_turns.push(redTurn);
-    this.#emit(battle.id, "red_turn", { turn: redTurn, nodes: battle.nodes });
+    this.#emit(battle.id, "red_turn", { turn: redTurn, nodes: battle.nodes, metrics: { ...battle.metrics } });
 
     // Confirm patch + kernel egress block inside a fresh isolated Firecracker VM (or demo)
     let verifyMs = 42;
@@ -518,21 +520,6 @@ export class CyberArenaOrchestrator {
     battle.metrics.red_total_ms = redTotal;
     battle.metrics.blue_avg_turn_ms = blueAvg;
     battle.metrics.ooda_speedup_x = blueAvg > 0 && redAvg > 0 ? roundMs(redAvg / blueAvg) : 1;
-    battle.metrics.red_prompt_tokens = battle.red_turns.reduce((a, t) => a + t.prompt_tokens, 0);
-    battle.metrics.red_completion_tokens = battle.red_turns.reduce((a, t) => a + t.completion_tokens, 0);
-    battle.metrics.red_cost_usd =
-      Math.round(battle.red_turns.reduce((a, t) => a + t.est_cost_usd, 0) * 1e6) / 1e6;
-
-    const totalBluePrompt = battle.blue_agents.reduce((a, b) => a + b.prompt_tokens, 0);
-    const totalBlueComp = battle.blue_agents.reduce((a, b) => a + b.completion_tokens, 0);
-    battle.metrics.blue_prompt_tokens = totalBluePrompt;
-    battle.metrics.blue_completion_tokens = totalBlueComp;
-    battle.metrics.blue_cost_usd = estimateRunCostUsd({
-      promptTokens: totalBluePrompt,
-      completionTokens: totalBlueComp,
-      vmSeconds: (battle.metrics.vms_spawned * Math.max(1.2, wallClockMs / 1000)) / 3.5,
-    });
-
     battle.metrics.winner = "BLUE_SWARM";
     const sealS = ((battle.metrics.time_to_seal_ms || wallClockMs) / 1000).toFixed(2);
     const blockedCount = battle.red_turns.filter(
@@ -582,7 +569,7 @@ export class CyberArenaOrchestrator {
         }
       }
 
-      this.#emit(battle.id, "red_turn", { turn, nodes: battle.nodes });
+      this.#emit(battle.id, "red_turn", { turn, nodes: battle.nodes, metrics: { ...battle.metrics } });
     }
   }
 
@@ -638,7 +625,8 @@ export class CyberArenaOrchestrator {
             total_turn_ms?: number;
             prompt_tokens?: number;
             completion_tokens?: number;
-            est_cost_usd?: number;
+            usage_reported?: boolean;
+            request_model?: string;
             digest?: string;
             infer_ok?: boolean;
             infer_error?: string | null;
@@ -676,12 +664,9 @@ export class CyberArenaOrchestrator {
             probe_ms: roundMs(Number(data.probe_ms || 0)),
             network_rtt_ms: roundMs(Math.max(0, totalRoundTripMs - serverTotal)),
             total_turn_ms: totalRoundTripMs,
-            prompt_tokens: Number(data.prompt_tokens ?? 0),
-            completion_tokens: Number(data.completion_tokens ?? 0),
-            est_cost_usd: Number(data.est_cost_usd || 0.00022),
+            ...recordUsage(battle.metrics, "red", typeof data.infer_ok === "boolean" ? data.infer_ok : undefined, data),
             digest: String(data.digest || crypto.randomBytes(6).toString("hex")),
             timestamp: new Date().toISOString(),
-            ...(typeof data.infer_ok === "boolean" ? { infer_ok: data.infer_ok } : {}),
             ...(inferError !== undefined ? { infer_error: inferError } : {}),
           };
         }
@@ -719,9 +704,7 @@ export class CyberArenaOrchestrator {
         this.#noteInferFailure(battle, "red team (local fair fight)", this.config.model, inferFailureReason(err));
         return {
           content: "",
-          duration_ms: 280,
-          prompt_tokens: 110,
-          completion_tokens: 60,
+          duration_ms: roundMs(performance.now() - started),
           model: this.config.model,
         };
       });
@@ -752,16 +735,9 @@ export class CyberArenaOrchestrator {
       probe_ms: 0.7,
       network_rtt_ms: 0.7,
       total_turn_ms: totalMs,
-      prompt_tokens: infer.prompt_tokens,
-      completion_tokens: infer.completion_tokens,
-      est_cost_usd: estimateRunCostUsd({
-        promptTokens: infer.prompt_tokens,
-        completionTokens: infer.completion_tokens,
-        vmSeconds: 0.3,
-      }),
+      ...recordUsage(battle.metrics, "red", inferOk, infer),
       digest: crypto.randomBytes(6).toString("hex"),
       timestamp: new Date().toISOString(),
-      infer_ok: inferOk,
     };
   }
 
@@ -930,17 +906,12 @@ export class CyberArenaOrchestrator {
                     this.#noteInferFailure(battle, `blue agent ${agentRec.id}`, this.config.model, inferFailureReason(err));
                     return {
                       content: "",
-                      duration_ms: 140,
-                      prompt_tokens: 75,
-                      completion_tokens: 32,
                       model: this.config.model,
                     };
                   }),
               );
 
-              agentRec.infer_ok = inferOk;
-              agentRec.prompt_tokens = llm.prompt_tokens;
-              agentRec.completion_tokens = llm.completion_tokens;
+              Object.assign(agentRec, recordUsage(battle.metrics, "blue", inferOk, llm));
               let llmAction = `${slot.role} verified containment`;
               try {
                 const parsed = JSON.parse(llm.content.replace(/^```json\s*/i, "").replace(/```$/i, "").trim());
@@ -1027,7 +998,7 @@ export class CyberArenaOrchestrator {
                 });
               }
 
-              this.#emit(battle.id, "blue_agent", { agent: agentRec });
+              this.#emit(battle.id, "blue_agent", { agent: agentRec, metrics: { ...battle.metrics } });
             }),
           );
         } finally {
@@ -1147,9 +1118,9 @@ export class CyberArenaOrchestrator {
           probe_ms: battle.opponent_mode === "railway" ? 165 : 0.7,
           network_rtt_ms: battle.opponent_mode === "railway" ? 140 : 0.7,
           total_turn_ms: battle.opponent_mode === "railway" ? 1625 : 212,
-          prompt_tokens: 155,
-          completion_tokens: 82,
-          est_cost_usd: 0.00022,
+          prompt_tokens: 0,
+          completion_tokens: 0,
+          est_cost_usd: 0,
           digest: crypto.randomBytes(6).toString("hex"),
           timestamp: new Date().toISOString(),
           started_offset_ms: turnStartOffset,
@@ -1194,8 +1165,6 @@ export class CyberArenaOrchestrator {
           a.tests_passed = 6;
           a.exploits_blocked = 4;
           a.egress_rst_verified = true;
-          a.prompt_tokens = 85;
-          a.completion_tokens = 38;
 
           if (!battle.range_patched && s.squad === "patchers") {
             battle.range_patched = true;
@@ -1234,8 +1203,6 @@ export class CyberArenaOrchestrator {
     battle.metrics.ooda_speedup_x = roundMs(battle.metrics.red_avg_turn_ms / 285);
     battle.metrics.exploits_blocked = 4;
     battle.metrics.tests_passed = 6;
-    battle.metrics.blue_cost_usd = 0.0024;
-    battle.metrics.red_cost_usd = 0.0009;
     battle.metrics.verdict_headline = `SEALED in ${(battle.metrics.time_to_seal_ms / 1000).toFixed(2)}s · ${battle.metrics.vms_spawned} VMs · 4/4 exploits blocked · 0 B exfiltrated`;
     battle.status = "sealed";
     battle.completed_at = new Date().toISOString();
