@@ -2,9 +2,10 @@ version: 1
 name: cyber-arena
 description: Cyber Arena — Live External Railway Red Team vs. B3IQ Blue Defense Swarm (25–41 Firecracker microVMs) racing to exploit vs. patch, kernel-verify, and seal a live synthetic cyber range.
 
+# CLI 0.3.4 checks grants against the node ID. The app requests the public alias below.
 infer:
   models:
-    - id: b3iq/default
+    - id: b3os/default
       kind: chat
 
 sandboxes:
@@ -44,7 +45,7 @@ services:
     vcpu: 1
     memory_mib: 512
     uses:
-      - model/b3iq/default
+      - model/b3os/default
       - sandbox/defender
     grant:
       spend_cap_usd: 15

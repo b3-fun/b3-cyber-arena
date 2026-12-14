@@ -76,6 +76,8 @@ Pits a real external Red Team service hosted on Railway (`b3-cyber-redteam-produ
 
 Both clients request `b3iq/default` by default. If that alias returns HTTP 404 with `model_not_available`, they try `b3os/default` once within the original timeout. Other models and errors never switch. In live receipts, check the model requested on the successful attempt and the model returned by the provider. A completed run can include canned output. Check `metrics.infer_failures` and each call’s `infer_ok`.
 
+CLI 0.3.4 checks the model grant against the node’s advertised ID. Keep `b3os/default` in `infer.models` and `uses` when deploying with that version. `B3IQ_MODEL` selects the name the app requests.
+
 The inference estimate covers both sides at illustrative rates of $0.10 per million input tokens and $0.30 per million output tokens. It excludes VMs and hosting. Only successful calls reporting both counts contribute to `blue_cost_usd` and `red_cost_usd`. The dashboard shows the reported subtotal alongside missing and failed counts. `metrics.usage_reported` and `metrics.usage_unreported` count calls separately from failures. Older Railway responses lack usage provenance and count as unreported. Simulations and old snapshots show no estimate. Check your provider’s invoice for actual charges.
 
 ## Quickstart
