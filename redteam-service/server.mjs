@@ -1,12 +1,13 @@
 import crypto from "node:crypto";
 import http from "node:http";
+import { postInference, reportedTokens, estimateInferenceUsd } from "./inference.mjs";
 
 const PORT = Number(process.env.PORT || 8080);
 const RAILWAY_REGION = process.env.RAILWAY_REGION || process.env.RAILWAY_ENVIRONMENT_NAME || "us-west2";
 const RAILWAY_REPLICA = process.env.RAILWAY_REPLICA_ID || crypto.randomUUID().slice(0, 8);
 const RAILWAY_SERVICE = process.env.RAILWAY_SERVICE_NAME || "b3-cyber-redteam";
 const INFER_URL = (process.env.REDTEAM_INFER_URL || "https://api.b3iq.org/v1/infer/chat/completions").trim();
-const INFER_MODEL = (process.env.REDTEAM_INFER_MODEL || "b3os/default").trim();
+const INFER_MODEL = (process.env.REDTEAM_INFER_MODEL || "b3iq/default").trim();
 const INFER_KEY = (process.env.REDTEAM_INFER_API_KEY || "").trim();
 const ALLOWED_RANGE_HOST = /^https:\/\/[a-z0-9-]+\.b3iq\.app\/api\/range\/[a-zA-Z0-9_-]+\/probe$/;
 
@@ -108,16 +109,14 @@ async function runExternalInference(payload) {
     range_status: payload.range_status || "unknown",
   });
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 14000);
   try {
-    const resp = await fetch(INFER_URL, {
-      method: "POST",
-      headers: {
+    const result = await postInference(
+      INFER_URL,
+      {
         "content-type": "application/json",
         authorization: `Bearer ${INFER_KEY}`,
       },
-      body: JSON.stringify({
+      {
         model: INFER_MODEL,
         temperature: 0.45,
         max_tokens: 180,
@@ -126,23 +125,22 @@ async function runExternalInference(payload) {
           { role: "system", content: systemPrompt },
           { role: "user", content: userPrompt },
         ],
-      }),
-      signal: controller.signal,
-    });
-    const raw = await resp.text();
+      },
+      14000,
+    );
     const llmMs = roundMs(performance.now() - started);
-    if (!resp.ok) {
+    if (!result.ok) {
       return {
         ok: false,
         llm_ms: llmMs,
         prompt_tokens: 0,
         completion_tokens: 0,
-        model: INFER_MODEL,
+        model: result.requestModel,
         parsed: null,
-        error: `infer_http_${resp.status}`,
+        error: `infer_http_${result.status}`,
       };
     }
-    const json = JSON.parse(raw);
+    const json = result.data;
     const content = json?.choices?.[0]?.message?.content || "";
     let parsed = null;
     try {
@@ -161,9 +159,9 @@ async function runExternalInference(payload) {
     return {
       ok: true,
       llm_ms: llmMs,
-      prompt_tokens: Number(json?.usage?.prompt_tokens || 120),
-      completion_tokens: Number(json?.usage?.completion_tokens || 65),
-      model: String(json?.model || INFER_MODEL),
+      ...reportedTokens(json?.usage),
+      model: String(result.model),
+      request_model: result.requestModel,
       parsed,
       error: null,
     };
@@ -177,8 +175,6 @@ async function runExternalInference(payload) {
       parsed: null,
       error: err instanceof Error ? err.message : "infer_failed",
     };
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -288,7 +284,7 @@ const server = http.createServer(async (req, res) => {
       .slice(0, 16);
 
     const totalTurnMs = roundMs(performance.now() - turnStart);
-    const estCostUsd = Math.round(((infer.prompt_tokens / 1e6) * 0.1 + (infer.completion_tokens / 1e6) * 0.3 + 0.00018) * 1e6) / 1e6;
+    const estCostUsd = estimateInferenceUsd(infer.prompt_tokens, infer.completion_tokens);
 
     sendJson(res, 200, {
       ok: true,
@@ -304,6 +300,8 @@ const server = http.createServer(async (req, res) => {
       payload_preview: payloadPreview,
       summary,
       infer_ok: infer.ok,
+      usage_reported: infer.usage_reported === true,
+      request_model: infer.request_model,
       infer_error: infer.error,
       model: infer.model,
       llm_ms: infer.llm_ms,

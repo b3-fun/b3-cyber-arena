@@ -137,7 +137,7 @@
     </section>
 
     <!-- ── Unified 4-Figure B3IQ Strip (Exact .b3-strip) ────────────────────── -->
-    <section class="b3-strip ca-kpi-strip" aria-label="Measured battle results">
+    <section class="b3-strip ca-kpi-strip" aria-label="Battle results">
       <div class="ca-kpi-cell">
         <span class="b3-label">Time to seal</span>
         <strong class="b3-kpi tabular-nums" id="kpi-seal">—</strong>
@@ -154,9 +154,9 @@
         <span class="b3-label tabular-nums" id="kpi-blocked-sub">0 B exfiltrated</span>
       </div>
       <div class="ca-kpi-cell">
-        <span class="b3-label">Run cost</span>
+        <span class="b3-label">Est. inference cost</span>
         <strong class="b3-kpi tabular-nums" id="kpi-cost">—</strong>
-        <span class="b3-label tabular-nums" id="kpi-cost-sub">0 leaked VMs</span>
+        <span class="b3-label tabular-nums" id="kpi-cost-sub">Reported tokens only</span>
       </div>
     </section>
 
@@ -190,7 +190,7 @@
 
         <div class="ca-stage-foot">
           <span class="b3-label" id="stage-foot-left">Drag to orbit · Click dome after seal to inject a live Railway zero-day</span>
-          <span class="b3-label mono tabular-nums" id="stage-foot-right">egress: deny · Qwen 3.5 9B</span>
+          <span class="b3-label mono tabular-nums" id="stage-foot-right">egress: deny</span>
         </div>
       </section>
 
@@ -301,13 +301,13 @@
 
         <!-- Tab 5: Raw Infrastructure & Wave Receipts -->
         <div class="ca-pane" id="pane-receipts" hidden>
-          <pre class="ca-infra-body mono" id="infra-body">Run a battle to inspect Firecracker sandbox IDs, COW fork wave timings, Railway replica metadata, and USD metering.</pre>
+          <pre class="ca-infra-body mono" id="infra-body">Run a battle to inspect Firecracker sandbox IDs, COW fork wave timings, Railway replica metadata, and estimated inference costs.</pre>
         </div>
       </div>
     </section>
 
     <p class="b3-footnote">
-      Synthetic cyber range running isolated <code class="mono">egress: deny</code> Firecracker microVMs on B3IQ against a live external Railway container (<code class="mono" id="foot-red-host">b3-cyber-redteam-production.up.railway.app</code>). Identical <code class="mono">Qwen 3.5 9B</code> weights on both sides.
+      Synthetic cyber range running isolated <code class="mono">egress: deny</code> Firecracker microVMs on B3IQ against a live external Railway container (<code class="mono" id="foot-red-host">b3-cyber-redteam-production.up.railway.app</code>). See receipts for model and usage details.
     </p>
   </div>
 
@@ -332,7 +332,7 @@
           <span class="ca-step-num tabular-nums">1</span>
           <div>
             <strong>External attacker on Railway</strong>
-            <p>A real container at <code class="mono">b3-cyber-redteam-production.up.railway.app</code> runs <code class="mono">Qwen 3.5 9B</code> and fires 4 live HTTPS turns (Recon, Foothold, Escalate, Exfil) across the public internet.</p>
+            <p>A real container at <code class="mono">b3-cyber-redteam-production.up.railway.app</code> fires 4 live HTTPS turns (Recon, Foothold, Escalate, Exfil) across the public internet.</p>
           </div>
         </li>
         <li class="ca-guide-step">

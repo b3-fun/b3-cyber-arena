@@ -206,7 +206,8 @@ function selectAgent(agent, openTab = false) {
     `unit_tests : ${agent.tests_passed}/${agent.tests_total} passed`,
     `exploits   : ${agent.exploits_blocked}/${agent.exploits_total} blocked`,
     `egress_rst : ${agent.egress_rst_verified ? "VERIFIED (1.1.1.1:443 ConnectionResetError)" : "pending"}`,
-    `tokens     : ${agent.prompt_tokens || 0} prompt / ${agent.completion_tokens || 0} completion`,
+    `model      : ${agent.infer_ok === false ? "Fallback" : agent.infer_model || "—"}`,
+    `tokens     : ${agent.usage_reported ? `${agent.prompt_tokens} prompt / ${agent.completion_tokens} completion` : "—"}`,
     `action     : ${agent.action || "Verified containment"}`,
   ];
   $("vm-terminal-out").textContent = lines.join("\n");
@@ -260,15 +261,43 @@ function renderDiff(diffText, battle) {
     .join("");
 }
 
-function renderInfra(b) {
+function inferenceSummary(b) {
+  const m = b.metrics;
+  if (b.mode === "demo" && !m.usage_reported && !m.usage_unreported && !m.infer_failures) {
+    return { amount: "—", note: "Simulation" };
+  }
+  if (m.usage_reported == null) return { amount: "—", note: "Usage unavailable" };
+
+  const missing = [];
+  if (m.infer_failures) missing.push(`${m.infer_failures} failed`);
+  if (m.usage_unreported) missing.push(`${m.usage_unreported} unreported`);
+  const note = missing.join(" · ") || (m.usage_reported ? "Reported tokens only" : "Awaiting usage");
+  const usd = m.blue_cost_usd + m.red_cost_usd;
+  const amount = usd > 0 && usd < 0.0001 ? "<$0.0001" : `$${usd.toFixed(4)}`;
+  return { amount: m.usage_reported ? amount : "—", note, hasReceipts: true };
+}
+
+function renderInfra(b, usage) {
   const m = b.metrics || {};
+  const calls = [...b.blue_agents, ...b.red_turns];
+  const models = new Set(calls.map((c) => c.infer_model).filter(Boolean));
+  const requested = new Set(calls.map((c) => c.request_model).filter(Boolean));
   const lines = [
     `Battle ID:        ${b.id} (${b.mode.toUpperCase()})`,
     `Red Team Host:    ${b.red_host} (region=${b.red_region}, replica=${b.red_replica})`,
     `Parent MicroVM:   ${b.parent_sandbox_id || "—"} (boot=${fmtMs(m.parent_boot_ms)}, egress=deny)`,
     `COW Fork Waves:   ${(b.waves || []).length} waves (avg=${fmtMs(m.cow_fork_avg_ms)}, peak_active=${m.peak_active_vms || 0})`,
-    `Lifecycle Audit:  ${m.vms_spawned || 0} spawned / ${m.vms_cleaned || 0} destroyed (0 leaked)`,
-    `Metered Cost:     Blue $${(m.blue_cost_usd || 0).toFixed(4)} (${m.blue_prompt_tokens || 0} in / ${m.blue_completion_tokens || 0} out) | Red $${(m.red_cost_usd || 0).toFixed(4)}`,
+    `Lifecycle Audit:  ${m.vms_spawned || 0} spawned / ${m.vms_cleaned || 0} destroyed`,
+    `Est. inference:   ${usage.amount} · ${usage.note}`,
+    ...(usage.hasReceipts ? [
+      `Model calls:      ${m.usage_reported} with usage / ${m.usage_unreported} unreported / ${m.infer_failures} failed (fallback)`,
+      `Requested:        ${[...requested].join(", ") || "—"}`,
+      `Model:            ${[...models].join(", ") || "—"}`,
+      ...(m.usage_reported ? [
+        `Reported tokens:  Blue ${m.blue_prompt_tokens} in / ${m.blue_completion_tokens} out · Red ${m.red_prompt_tokens} in / ${m.red_completion_tokens} out`,
+        "Example rates:    $0.10/M input · $0.30/M output · excludes hosting and VMs",
+      ] : []),
+    ] : []),
     "",
     "Wave Receipts:",
     ...(b.waves || []).map(
@@ -297,7 +326,7 @@ function setStandbyState() {
   $("kpi-blocked").textContent = "—";
   $("kpi-blocked-sub").textContent = "0 B exfiltrated";
   $("kpi-cost").textContent = "—";
-  $("kpi-cost-sub").textContent = "0 leaked VMs";
+  $("kpi-cost-sub").textContent = "Reported tokens only";
 
   $("rail-vm-pill").textContent = `0 / ${state.swarmSize + 1} VMs`;
   $("rail-vm-pill").dataset.tone = "quiet";
@@ -337,8 +366,9 @@ function syncBattleUI(b) {
   $("kpi-blocked").textContent = b.range_patched ? `${blockedEx} / ${totalEx}` : `0 / ${totalEx}`;
   $("kpi-blocked-sub").textContent = `${m.tests_passed || 0}/${m.tests_total || 6} tests · ${m.bytes_exfiltrated || 0} B leaked`;
 
-  $("kpi-cost").textContent = m.blue_cost_usd ? `$${m.blue_cost_usd.toFixed(4)}` : "$0.0000";
-  $("kpi-cost-sub").textContent = `${m.vms_cleaned || 0}/${spawned || planned} VMs cleaned`;
+  const usage = inferenceSummary(b);
+  $("kpi-cost").textContent = usage.amount;
+  $("kpi-cost-sub").textContent = usage.note;
 
   // Stage header & status pill
   $("stage-title").textContent = b.scenario_name;
@@ -394,7 +424,7 @@ function syncBattleUI(b) {
 
   renderExploits(b);
   renderDiff(b.patch_diff, b);
-  renderInfra(b);
+  renderInfra(b, usage);
 }
 
 // ── Synchronized ¼× Slow-Motion Replay (Drives 3D Optical Dome + Right Rail + D3 Playhead!) ──
@@ -553,8 +583,9 @@ function connectSSE(battleId) {
   });
 
   es.addEventListener("blue_agent", (ev) => {
-    const { agent } = JSON.parse(ev.data);
+    const { agent, metrics } = JSON.parse(ev.data);
     if (!state.battle) return;
+    if (metrics) state.battle.metrics = metrics;
     state.battle.blue_agents[agent.index] = agent;
     syncBattleUI(state.battle);
   });
@@ -573,7 +604,7 @@ function connectSSE(battleId) {
   });
 
   es.addEventListener("red_turn", (ev) => {
-    const { turn } = JSON.parse(ev.data);
+    const { turn, metrics } = JSON.parse(ev.data);
     arena3d?.fireAttackBeam(turn.outcome, turn.stage);
     const blocked = turn.outcome.startsWith("BLOCKED");
     addFeed(
@@ -584,6 +615,7 @@ function connectSSE(battleId) {
       turn.payload_preview,
     );
     if (state.battle) {
+      if (metrics) state.battle.metrics = metrics;
       state.battle.red_turns.push(turn);
       syncBattleUI(state.battle);
     }

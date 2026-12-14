@@ -1,4 +1,5 @@
 import zlib from "node:zlib";
+import { postInference, reportedTokens } from "../redteam-service/inference.mjs";
 import type { AppConfig } from "./config.ts";
 import type { ServerTimingPhase } from "./types.ts";
 
@@ -56,9 +57,11 @@ export interface ExecCommandResult {
 export interface ChatCompletionResult {
   content: string;
   duration_ms: number;
+  usage_reported: boolean;
   prompt_tokens: number;
   completion_tokens: number;
   model: string;
+  request_model: string;
 }
 
 export function roundMs(value: number): number {
@@ -84,17 +87,6 @@ export function parseServerTiming(header: string | null): ServerTimingPhase[] {
     }
   }
   return phases;
-}
-
-export function estimateRunCostUsd(params: {
-  promptTokens: number;
-  completionTokens: number;
-  vmSeconds: number;
-}): number {
-  const inputCost = (Math.max(0, params.promptTokens) / 1_000_000) * 0.1;
-  const outputCost = (Math.max(0, params.completionTokens) / 1_000_000) * 0.3;
-  const computeCost = Math.max(0, params.vmSeconds) * 0.000015;
-  return Math.round((inputCost + outputCost + computeCost) * 1_000_000) / 1_000_000;
 }
 
 export interface B3IQClient {
@@ -287,31 +279,26 @@ export class HttpB3IQClient implements B3IQClient {
     temperature: number;
     max_tokens?: number;
   }): Promise<ChatCompletionResult> {
-    const { data, duration_ms } = await this.#fetchJson<{
-      model?: string;
-      choices?: Array<{ message?: { content?: string } }>;
-      usage?: { prompt_tokens?: number; completion_tokens?: number };
-    }>(
+    const started = performance.now();
+    const result = await postInference(
       `${this.baseUrl}/v1/infer/chat/completions`,
+      this.#headers({ "content-type": "application/json" }, true),
       {
-        method: "POST",
-        headers: this.#headers({ "content-type": "application/json" }, true),
-        body: JSON.stringify({
-          model: params.model,
-          messages: params.messages,
-          temperature: params.temperature,
-          max_tokens: params.max_tokens ?? 220,
-          response_format: { type: "json_object" },
-        }),
+        model: params.model,
+        messages: params.messages,
+        temperature: params.temperature,
+        max_tokens: params.max_tokens ?? 220,
+        response_format: { type: "json_object" },
       },
       this.inferTimeoutMs,
     );
+    if (!result.ok) throw new B3IQError(result.status, result.code, result.detail);
     return {
-      content: data.choices?.[0]?.message?.content || "",
-      duration_ms,
-      prompt_tokens: Number(data.usage?.prompt_tokens || 110),
-      completion_tokens: Number(data.usage?.completion_tokens || 70),
-      model: String(data.model || params.model),
+      content: result.data.choices?.[0]?.message?.content || "",
+      duration_ms: roundMs(performance.now() - started),
+      ...reportedTokens(result.data.usage),
+      model: String(result.model),
+      request_model: result.requestModel,
     };
   }
 }
