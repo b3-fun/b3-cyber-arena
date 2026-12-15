@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { createApp } from "../src/app.ts";
 import { B3IQError, HttpB3IQClient } from "../src/b3iq.ts";
 import type { B3IQClient } from "../src/b3iq.ts";
@@ -170,6 +173,66 @@ test("the Railway red team falls back to the same model as the blue swarm", () =
   assert.equal(fallback, loadConfig({}, []).model);
 });
 
+test("the Railway red team asks B3IQ through @b3iq/sdk with its own key", async () => {
+  const listen = (server: net.Server) =>
+    new Promise<number>((resolve) => server.listen(0, "127.0.0.1", () => resolve((server.address() as net.AddressInfo).port)));
+  const asked: Array<{ path?: string; auth?: string; model: string }> = [];
+  const replies = [
+    { status: 404, body: { type: "https://docs.b3iq.org/errors#model_not_available", title: "Unknown model", status: 404, code: "model_not_available", detail: "Unknown model" } },
+    { status: 200, body: { model: "actual", choices: [{ message: { role: "assistant", content: '{"action":"scan the ledger"}' } }], usage: { prompt_tokens: 7, completion_tokens: 3, total_tokens: 10 } } },
+    { status: 500, body: { type: "https://docs.b3iq.org/errors#internal_error", title: "Internal error", status: 500, code: "internal_error", detail: "Simulated failure" } },
+  ];
+  const api = http.createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    asked.push({ path: req.url, auth: req.headers.authorization, model: JSON.parse(raw).model });
+    const reply = replies.shift() ?? assert.fail("unexpected request");
+    res.writeHead(reply.status, { "content-type": reply.status === 200 ? "application/json" : "application/problem+json" });
+    res.end(JSON.stringify(reply.body));
+  });
+  const apiPort = await listen(api);
+  const spare = net.createServer();
+  const port = await listen(spare);
+  await new Promise((resolve) => spare.close(resolve));
+  // REDTEAM_INFER_URL may name a route on the API host: the service keeps the host and the SDK picks the route.
+  const service = spawn(process.execPath, [fileURLToPath(new URL("../redteam-service/server.mjs", import.meta.url))], {
+    env: {
+      PATH: process.env.PATH,
+      PORT: String(port),
+      REDTEAM_INFER_URL: `http://127.0.0.1:${apiPort}/v1/infer/chat/completions`,
+      REDTEAM_INFER_API_KEY: "test-key",
+    },
+    stdio: "ignore",
+  });
+  try {
+    const base = `http://127.0.0.1:${port}`;
+    for (let i = 0; i < 100; i++) {
+      if (await fetch(`${base}/healthz`).then((r) => r.ok, () => false)) break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    const turn = async () =>
+      (await fetch(`${base}/api/redteam/turn`, { method: "POST", body: JSON.stringify({ stage: "recon" }) })).json();
+
+    const answered = await turn();
+    assert.deepEqual(asked.splice(0), [
+      { path: "/v1/infer/chat/completions", auth: "Bearer test-key", model: "b3iq/default" },
+      { path: "/v1/infer/chat/completions", auth: "Bearer test-key", model: "b3os/default" },
+    ]);
+    assert.deepEqual(
+      [answered.infer_ok, answered.model, answered.request_model, answered.usage_reported, answered.action],
+      [true, "actual", "b3os/default", true, "scan the ledger"],
+    );
+
+    const failed = await turn();
+    assert.equal(asked.length, 1);
+    assert.deepEqual([failed.infer_ok, failed.infer_error, failed.model], [false, "infer_http_500", "b3iq/default"]);
+  } finally {
+    service.kill();
+    api.closeAllConnections();
+    api.close();
+  }
+});
+
 test("injected wave logs the first fallback and persists only confirmed local or Railway usage", async (t) => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "cyber-arena-infer-fail-"));
   // A sealed battle to inject into, made by a demo run in its own store.
@@ -201,7 +264,7 @@ test("injected wave logs the first fallback and persists only confirmed local or
       execCommand: async () => ({ exit_code: 0, signal: null, timed_out: false, stdout: "{}", stderr: "", duration_ms: 1 }),
       deleteSandbox: async () => {},
       chatCompletion: async () => {
-        throw new B3IQError(404, "model_not_found", "no model b3iq/default on this node");
+        throw new B3IQError({ status: 404, code: "model_not_found", detail: "no model b3iq/default on this node" });
       },
     };
     const warn = t.mock.method(console, "warn", () => {});
@@ -244,58 +307,113 @@ test("injected wave logs the first fallback and persists only confirmed local or
 });
 
 test("default model retries only the unavailable alias once, sharing the original timeout", async (t) => {
-  const client = new HttpB3IQClient(loadConfig({}, []));
-  const chat = (model = "b3iq/default") => client.chatCompletion({ model, messages: [], temperature: 0 });
-  const requests: RequestInit[] = [];
-  let replies: Response[] = [];
-  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
-    requests.push(init);
-    const response = replies.shift();
-    assert.ok(response, "unexpected request");
-    return response;
+  const replies: Response[] = [];
+  const sent: RequestInit[] = [];
+  const models = () => sent.map((init) => JSON.parse(String(init.body)).model);
+  const client = new HttpB3IQClient(loadConfig({}, []), {
+    nodeUrl: "https://test.invalid",
+    maxRetries: 0,
+    fetch: async (_url, init) => {
+      sent.push(init ?? {});
+      return replies.shift() ?? assert.fail("unexpected request");
+    },
   });
+  const chat = (model = "b3iq/default") => client.chatCompletion({ model, messages: [], temperature: 0 });
+  const completion = (extra: object, headers?: HeadersInit) =>
+    Response.json({ choices: [{ message: { role: "assistant", content: "{}" } }], ...extra }, { headers });
+  // The API's two error shapes: an RFC 9457 problem, and the OpenAI error object on the OpenAI-compatible routes.
+  const problem = (status: number, code = "model_not_available") =>
+    new Response(
+      JSON.stringify({ type: `https://docs.b3iq.org/errors#${code}`, title: code, status, code, detail: "Unknown model" }),
+      { status, headers: { "content-type": "application/problem+json" } },
+    );
+  const openaiError = (status: number) =>
+    Response.json({ error: { code: "model_not_available", message: "Unknown model" } }, { status });
 
-  for (const body of [{ error: { code: "model_not_available" } }, { code: "model_not_available" }, { error: "model_not_available" }]) {
-    requests.length = 0;
-    replies = [
-      Response.json(body, { status: 404 }),
-      Response.json({ usage: { prompt_tokens: 0, completion_tokens: 0 } }, { headers: { "x-b3os-model": "actual" } }),
-    ];
+  for (const unavailable of [problem, openaiError]) {
+    sent.length = 0;
+    replies.push(
+      unavailable(404),
+      completion({ usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 } }, { "x-b3os-model": "actual" }),
+    );
     const result = await chat();
-    assert.deepEqual(requests.map((r) => JSON.parse(String(r.body)).model), ["b3iq/default", "b3os/default"]);
-    assert.ok(requests[0].signal);
-    assert.equal(requests[0].signal, requests[1].signal);
+    assert.deepEqual(models(), ["b3iq/default", "b3os/default"]);
+    assert.deepEqual(JSON.parse(String(sent[0].body)), {
+      model: "b3iq/default",
+      messages: [],
+      temperature: 0,
+      max_tokens: 220,
+      response_format: { type: "json_object" },
+    });
+    assert.equal(sent[1].body, String(sent[0].body).replace("b3iq/default", "b3os/default"));
     assert.equal(result.model, "actual");
     assert.equal(result.request_model, "b3os/default");
     assert.equal(result.usage_reported, true);
     assert.deepEqual([result.prompt_tokens, result.completion_tokens], [0, 0]);
   }
 
-  const unavailable = () => Response.json({ code: "model_not_available" }, { status: 404 });
-  requests.length = 0;
-  replies = [unavailable(), unavailable()];
-  await assert.rejects(chat(), { code: "model_not_available" });
-  assert.equal(requests.length, 2);
+  sent.length = 0;
+  replies.push(problem(404), problem(404));
+  await assert.rejects(chat(), { status: 404, code: "model_not_available", detail: "Unknown model" });
+  assert.equal(sent.length, 2);
 
   for (const [model, response] of [
-    ["b3iq/custom", unavailable()],
-    ["b3os/default", unavailable()],
-    ["b3iq/default", Response.json({ code: "not_found" }, { status: 404 })],
+    ["b3iq/custom", problem(404)],
+    ["b3os/default", problem(404)],
+    ["b3iq/default", problem(404, "route_not_found")],
     ["b3iq/default", new Response("Missing route", { status: 404 })],
-    ...[401, 403, 429, 503].map((status) => ["b3iq/default", Response.json({ code: "model_not_available" }, { status })] as const),
+    ...[401, 403, 429, 503].map((status) => ["b3iq/default", problem(status)] as const),
   ] as const) {
-    requests.length = 0;
-    replies = [response];
+    sent.length = 0;
+    replies.push(response);
     await assert.rejects(chat(model), { status: response.status });
-    assert.equal(requests.length, 1);
+    assert.equal(sent.length, 1);
   }
 
-  requests.length = 0;
-  replies = [Response.json({ model: "current" })];
+  sent.length = 0;
+  replies.push(completion({ model: "current" }));
   const missing = await chat();
   assert.equal(missing.model, "current");
   assert.equal(missing.usage_reported, false);
-  assert.equal(requests.length, 1);
+  assert.equal(sent.length, 1);
+
+  // One deadline covers the call and its retry: when it passes during the retry, the retry is cancelled.
+  const deadline = new AbortController();
+  const timeouts = t.mock.method(AbortSignal, "timeout", () => deadline.signal);
+  const cut = new HttpB3IQClient(loadConfig({ INFER_TIMEOUT_MS: "1234" }, []), {
+    nodeUrl: "https://test.invalid",
+    maxRetries: 0,
+    fetch: async (_url, init) => {
+      sent.push(init ?? {});
+      if (sent.length === 1) return problem(404);
+      deadline.abort();
+      throw init?.signal?.reason;
+    },
+  });
+  sent.length = 0;
+  await assert.rejects(cut.chatCompletion({ model: "b3iq/default", messages: [], temperature: 0 }), { code: "aborted" });
+  assert.deepEqual(models(), ["b3iq/default", "b3os/default"]);
+  assert.equal(sent[1].signal?.aborted, true);
+  assert.deepEqual(timeouts.mock.calls.map((call) => call.arguments), [[1234]]);
+});
+
+test("the app reaches B3IQ only through @b3iq/sdk", () => {
+  // These show the synthetic range's own routes as scenario text. None is a B3IQ API path.
+  const showsRangeRoutes = ["scenarios.ts"];
+  // These call the Railway red team service, and that service calls the range's probe URL: neither is B3IQ.
+  const callsRedTeamOrRange = ["app.ts", "orchestrator.ts", "server.mjs"];
+  for (const dir of ["../src/", "../redteam-service/"]) {
+    const root = new URL(dir, import.meta.url);
+    for (const file of fs.readdirSync(root).filter((name) => /\.(ts|mjs)$/.test(name))) {
+      const code = fs.readFileSync(new URL(file, root), "utf8");
+      if (!showsRangeRoutes.includes(file)) {
+        assert.doesNotMatch(code, /\/v1\/[a-z]/, `${file} names an API path: call it through @b3iq/sdk`);
+      }
+      if (!callsRedTeamOrRange.includes(file)) {
+        assert.doesNotMatch(code, /\bfetch\(/, `${file} calls fetch: call B3IQ through @b3iq/sdk`);
+      }
+    }
+  }
 });
 
 test("costs use only explicitly reported token pairs and exclude failures and legacy Railway placeholders", () => {

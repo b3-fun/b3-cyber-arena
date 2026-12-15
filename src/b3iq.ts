@@ -1,25 +1,14 @@
 import zlib from "node:zlib";
-import { postInference, reportedTokens } from "../redteam-service/inference.mjs";
+import { B3IQ, B3IQError, type ClientOptions, type ServerTiming } from "@b3iq/sdk";
+import { reportedTokens } from "../redteam-service/inference.mjs";
 import type { AppConfig } from "./config.ts";
 import type { ServerTimingPhase } from "./types.ts";
+
+export { B3IQError };
 
 export interface ChatMessage {
   role: "system" | "user" | "assistant";
   content: string;
-}
-
-export class B3IQError extends Error {
-  readonly status: number;
-  readonly code: string;
-  readonly detail: string;
-
-  constructor(status: number, code: string, detail: string) {
-    super(`${code} (HTTP ${status}): ${detail}`);
-    this.name = "B3IQError";
-    this.status = status;
-    this.code = code;
-    this.detail = detail;
-  }
 }
 
 export interface SandboxInfo {
@@ -68,27 +57,19 @@ export function roundMs(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
-export function parseServerTiming(header: string | null): ServerTimingPhase[] {
-  if (!header) return [];
-  const phases: ServerTimingPhase[] = [];
-  for (const rawPart of header.split(",")) {
-    const part = rawPart.trim();
-    if (!part) continue;
-    const segments = part.split(";").map((s) => s.trim());
-    const name = segments[0];
-    if (!name) continue;
-    for (const seg of segments.slice(1)) {
-      const match = /^dur\s*=\s*([0-9]+(?:\.[0-9]+)?)$/i.exec(seg);
-      if (match) {
-        const dur = Number.parseFloat(match[1]);
-        if (Number.isFinite(dur)) phases.push({ name, dur_ms: roundMs(dur) });
-        break;
-      }
-    }
-  }
-  return phases;
+/** Server-Timing phases in header order, `total` included, as the fork telemetry shows them. */
+function timingPhases(timing: ServerTiming): ServerTimingPhase[] {
+  return timing.entries
+    .filter((entry) => entry.name === "total" || entry.name in timing.phases)
+    .map((entry) => ({ name: entry.name, dur_ms: roundMs(entry.dur) }));
 }
 
+/** One deadline for a whole call, retries included. */
+function deadline(timeoutMs: number): AbortSignal {
+  return AbortSignal.timeout(timeoutMs);
+}
+
+/** What the arena needs from B3IQ. Tests stub it; `HttpB3IQClient` implements it with `@b3iq/sdk`. */
 export interface B3IQClient {
   createSandbox(params: CreateSandboxParams): Promise<{ sandbox: SandboxInfo; duration_ms: number }>;
   writeFiles(sandboxId: string, files: Record<string, string>): Promise<void>;
@@ -104,70 +85,27 @@ export interface B3IQClient {
 }
 
 export class HttpB3IQClient implements B3IQClient {
-  readonly baseUrl: string;
-  readonly apiKey: string | null;
-  readonly inferTimeoutMs: number;
-  readonly execTimeoutMs: number;
+  readonly #b3iq: B3IQ;
+  readonly #inferTimeoutMs: number;
+  readonly #execTimeoutMs: number;
 
-  constructor(config: Pick<AppConfig, "b3iqApiUrl" | "b3iqApiKey" | "inferTimeoutMs" | "execTimeoutMs">) {
-    this.baseUrl = config.b3iqApiUrl.replace(/\/+$/, "");
-    this.apiKey = config.b3iqApiKey;
-    this.inferTimeoutMs = config.inferTimeoutMs;
-    this.execTimeoutMs = config.execTimeoutMs;
-  }
-
-  #headers(extra: Record<string, string> = {}, includeInSandboxBearer = false): Record<string, string> {
-    const headers: Record<string, string> = { ...extra };
-    if (this.apiKey) {
-      headers.authorization = `Bearer ${this.apiKey}`;
-    } else if (includeInSandboxBearer) {
-      headers.authorization = "Bearer in-sandbox";
-    }
-    return headers;
-  }
-
-  async #fetchJson<T>(
-    url: string,
-    init: RequestInit,
-    timeoutMs: number,
-  ): Promise<{ data: T; headers: Headers; duration_ms: number }> {
-    const started = performance.now();
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const resp = await fetch(url, { ...init, signal: controller.signal });
-      const duration_ms = roundMs(performance.now() - started);
-      const text = await resp.text();
-      if (!resp.ok) {
-        let code = `http_${resp.status}`;
-        let detail = text.slice(0, 320);
-        try {
-          const parsed = JSON.parse(text) as { error?: { code?: string; message?: string }; message?: string };
-          code = parsed.error?.code || code;
-          detail = parsed.error?.message || parsed.message || detail;
-        } catch {
-          // keep text
-        }
-        throw new B3IQError(resp.status, code, detail);
-      }
-      const data = (text ? JSON.parse(text) : {}) as T;
-      return { data, headers: resp.headers, duration_ms };
-    } finally {
-      clearTimeout(timer);
-    }
+  /**
+   * With no options the SDK finds its own way: the node's in-sandbox API when this runs as a deployed service
+   * (no key; the service's `uses:` grant decides what it may call), else https://api.b3iq.org with `B3IQ_API_KEY`.
+   */
+  constructor(config: Pick<AppConfig, "inferTimeoutMs" | "execTimeoutMs">, options: ClientOptions = {}) {
+    this.#b3iq = new B3IQ(options);
+    this.#inferTimeoutMs = config.inferTimeoutMs;
+    this.#execTimeoutMs = config.execTimeoutMs;
   }
 
   async createSandbox(params: CreateSandboxParams): Promise<{ sandbox: SandboxInfo; duration_ms: number }> {
-    const { data, duration_ms } = await this.#fetchJson<SandboxInfo>(
-      `${this.baseUrl}/v1/sandboxes`,
-      {
-        method: "POST",
-        headers: this.#headers({ "content-type": "application/json" }),
-        body: JSON.stringify({ ...params, on_idle: "stop" }),
-      },
-      25_000,
+    const started = performance.now();
+    const sandbox = await this.#b3iq.sandboxes.createSandbox(
+      { ...params, on_idle: "stop" },
+      { signal: deadline(25_000) },
     );
-    return { sandbox: data, duration_ms };
+    return { sandbox, duration_ms: roundMs(performance.now() - started) };
   }
 
   /**
@@ -187,7 +125,11 @@ export class HttpB3IQClient implements B3IQClient {
     ].join("\n");
     const res = await this.execCommand(sandboxId, ["python3", "-c", py], "/workspace", 15_000);
     if (res.exit_code !== 0) {
-      throw new B3IQError(500, "write_files_failed", res.stderr || res.stdout || "exec failed");
+      throw new B3IQError({
+        status: 500,
+        code: "write_files_failed",
+        detail: res.stderr || res.stdout || "exec failed",
+      });
     }
   }
 
@@ -196,33 +138,21 @@ export class HttpB3IQClient implements B3IQClient {
     count: number,
     metadata?: Record<string, string>,
   ): Promise<ForkSandboxResult> {
-    const { data, headers, duration_ms } = await this.#fetchJson<
-      { data?: SandboxInfo[]; sandboxes?: SandboxInfo[]; id?: string } | SandboxInfo[]
-    >(
-      `${this.baseUrl}/v1/sandboxes/${encodeURIComponent(sandboxId)}/fork`,
-      {
-        method: "POST",
-        headers: this.#headers({ "content-type": "application/json" }),
-        body: JSON.stringify({ count, ...(metadata ? { metadata } : {}) }),
-      },
-      30_000,
-    );
-    const sandboxes = Array.isArray(data)
-      ? data
-      : Array.isArray(data.data)
-        ? data.data
-        : Array.isArray(data.sandboxes)
-          ? data.sandboxes
-          : data.id
-            ? [data as SandboxInfo]
-            : [];
-    if (sandboxes.length === 0) {
-      throw new B3IQError(502, "invalid_fork_response", `Expected ${count} forked sandboxes, received 0`);
+    const started = performance.now();
+    const { data: forks, response } = await this.#b3iq.sandboxes
+      .forkSandbox(sandboxId, { count, metadata }, { signal: deadline(30_000) })
+      .withResponse();
+    if (forks.data.length === 0) {
+      throw new B3IQError({
+        status: 502,
+        code: "invalid_fork_response",
+        detail: `Expected ${count} forked sandboxes, received 0`,
+      });
     }
     return {
-      sandboxes,
-      server_timing: parseServerTiming(headers.get("server-timing")),
-      duration_ms,
+      sandboxes: forks.data,
+      server_timing: timingPhases(response.timing),
+      duration_ms: roundMs(performance.now() - started),
     };
   }
 
@@ -230,46 +160,29 @@ export class HttpB3IQClient implements B3IQClient {
     sandboxId: string,
     cmd: string[],
     cwd = "/workspace",
-    timeoutMs = this.execTimeoutMs,
+    timeoutMs = this.#execTimeoutMs,
   ): Promise<ExecCommandResult> {
-    const { data, duration_ms } = await this.#fetchJson<{
-      exit_code?: number | null;
-      signal?: string | null;
-      timed_out?: boolean;
-      stdout?: string;
-      stderr?: string;
-    }>(
-      `${this.baseUrl}/v1/sandboxes/${encodeURIComponent(sandboxId)}/exec`,
-      {
-        method: "POST",
-        headers: this.#headers({ "content-type": "application/json" }),
-        body: JSON.stringify({ cmd, cwd, timeout_ms: timeoutMs }),
-      },
-      timeoutMs + 5_000,
+    const started = performance.now();
+    const result = await this.#b3iq.sandboxes.exec(
+      sandboxId,
+      { cmd, cwd, timeout_ms: timeoutMs },
+      { signal: deadline(timeoutMs + 5_000) },
     );
     return {
-      exit_code: data.exit_code ?? null,
-      signal: data.signal ?? null,
-      timed_out: Boolean(data.timed_out),
-      stdout: data.stdout || "",
-      stderr: data.stderr || "",
-      duration_ms,
+      exit_code: result.exit_code,
+      signal: result.signal,
+      timed_out: result.timed_out,
+      stdout: result.stdout,
+      stderr: result.stderr,
+      duration_ms: roundMs(performance.now() - started),
     };
   }
 
   async deleteSandbox(sandboxId: string): Promise<void> {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 12_000);
     try {
-      await fetch(`${this.baseUrl}/v1/sandboxes/${encodeURIComponent(sandboxId)}`, {
-        method: "DELETE",
-        headers: this.#headers(),
-        signal: controller.signal,
-      });
+      await this.#b3iq.sandboxes.deleteSandbox(sandboxId, { signal: deadline(12_000) });
     } catch {
       // best-effort teardown
-    } finally {
-      clearTimeout(timer);
     }
   }
 
@@ -280,25 +193,41 @@ export class HttpB3IQClient implements B3IQClient {
     max_tokens?: number;
   }): Promise<ChatCompletionResult> {
     const started = performance.now();
-    const result = await postInference(
-      `${this.baseUrl}/v1/infer/chat/completions`,
-      this.#headers({ "content-type": "application/json" }, true),
-      {
-        model: params.model,
-        messages: params.messages,
-        temperature: params.temperature,
-        max_tokens: params.max_tokens ?? 220,
-        response_format: { type: "json_object" },
-      },
-      this.inferTimeoutMs,
-    );
-    if (!result.ok) throw new B3IQError(result.status, result.code, result.detail);
+    const signal = deadline(this.#inferTimeoutMs);
+    const ask = (model: string) =>
+      this.#b3iq.infer
+        .createChatCompletion(
+          {
+            model,
+            messages: params.messages,
+            temperature: params.temperature,
+            max_tokens: params.max_tokens ?? 220,
+            response_format: { type: "json_object" },
+          },
+          { signal },
+        )
+        .withResponse();
+
+    let requestModel = params.model;
+    let answer: Awaited<ReturnType<typeof ask>>;
+    try {
+      answer = await ask(requestModel);
+    } catch (err) {
+      // A node that predates b3-fun/b3iq#3483 knows the default model only by its old name.
+      const oldNode = requestModel === "b3iq/default" && B3IQError.is(err, "model_not_available") && err.status === 404;
+      if (!oldNode) throw err;
+      signal.throwIfAborted();
+      requestModel = "b3os/default";
+      answer = await ask(requestModel);
+    }
+
+    const { data, response } = answer;
     return {
-      content: result.data.choices?.[0]?.message?.content || "",
+      content: data.choices[0]?.message.content || "",
       duration_ms: roundMs(performance.now() - started),
-      ...reportedTokens(result.data.usage),
-      model: String(result.model),
-      request_model: result.requestModel,
+      ...reportedTokens(data.usage),
+      model: response.headers.get("x-b3os-model") || data.model || requestModel,
+      request_model: requestModel,
     };
   }
 }

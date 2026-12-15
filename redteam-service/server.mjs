@@ -1,14 +1,18 @@
 import crypto from "node:crypto";
 import http from "node:http";
-import { postInference, reportedTokens, estimateInferenceUsd } from "./inference.mjs";
+import { B3IQ, B3IQError } from "@b3iq/sdk";
+import { reportedTokens, estimateInferenceUsd } from "./inference.mjs";
 
 const PORT = Number(process.env.PORT || 8080);
 const RAILWAY_REGION = process.env.RAILWAY_REGION || process.env.RAILWAY_ENVIRONMENT_NAME || "us-west2";
 const RAILWAY_REPLICA = process.env.RAILWAY_REPLICA_ID || crypto.randomUUID().slice(0, 8);
 const RAILWAY_SERVICE = process.env.RAILWAY_SERVICE_NAME || "b3-cyber-redteam";
-const INFER_URL = (process.env.REDTEAM_INFER_URL || "https://api.b3iq.org/v1/infer/chat/completions").trim();
+const INFER_URL = (process.env.REDTEAM_INFER_URL || "").trim();
 const INFER_MODEL = (process.env.REDTEAM_INFER_MODEL || "b3iq/default").trim();
 const INFER_KEY = (process.env.REDTEAM_INFER_API_KEY || "").trim();
+// This service runs outside B3IQ, so it calls the API host with a key of its own. REDTEAM_INFER_URL names
+// another API host; a route after the host is ignored.
+const b3iq = new B3IQ({ apiKey: INFER_KEY || null, baseUrl: INFER_URL ? new URL(INFER_URL).origin : undefined });
 const ALLOWED_RANGE_HOST = /^https:\/\/[a-z0-9-]+\.b3iq\.app\/api\/range\/[a-zA-Z0-9_-]+\/probe$/;
 
 function sendJson(res, status, data) {
@@ -109,38 +113,39 @@ async function runExternalInference(payload) {
     range_status: payload.range_status || "unknown",
   });
 
+  let model = INFER_MODEL;
   try {
-    const result = await postInference(
-      INFER_URL,
-      {
-        "content-type": "application/json",
-        authorization: `Bearer ${INFER_KEY}`,
-      },
-      {
-        model: INFER_MODEL,
-        temperature: 0.45,
-        max_tokens: 180,
-        response_format: { type: "json_object" },
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userPrompt },
-        ],
-      },
-      14000,
-    );
-    const llmMs = roundMs(performance.now() - started);
-    if (!result.ok) {
-      return {
-        ok: false,
-        llm_ms: llmMs,
-        prompt_tokens: 0,
-        completion_tokens: 0,
-        model: result.requestModel,
-        parsed: null,
-        error: `infer_http_${result.status}`,
-      };
+    const signal = AbortSignal.timeout(14000);
+    const ask = () =>
+      b3iq.infer
+        .createChatCompletion(
+          {
+            model,
+            temperature: 0.45,
+            max_tokens: 180,
+            response_format: { type: "json_object" },
+            messages: [
+              { role: "system", content: systemPrompt },
+              { role: "user", content: userPrompt },
+            ],
+          },
+          { signal },
+        )
+        .withResponse();
+
+    let answer;
+    try {
+      answer = await ask();
+    } catch (err) {
+      // A node that predates b3-fun/b3iq#3483 knows the default model only by its old name.
+      const oldNode = model === "b3iq/default" && B3IQError.is(err, "model_not_available") && err.status === 404;
+      if (!oldNode) throw err;
+      signal.throwIfAborted();
+      model = "b3os/default";
+      answer = await ask();
     }
-    const json = result.data;
+    const llmMs = roundMs(performance.now() - started);
+    const json = answer.data;
     const content = json?.choices?.[0]?.message?.content || "";
     let parsed = null;
     try {
@@ -160,8 +165,8 @@ async function runExternalInference(payload) {
       ok: true,
       llm_ms: llmMs,
       ...reportedTokens(json?.usage),
-      model: String(result.model),
-      request_model: result.requestModel,
+      model: answer.response.headers.get("x-b3os-model") || json?.model || model,
+      request_model: model,
       parsed,
       error: null,
     };
@@ -171,9 +176,15 @@ async function runExternalInference(payload) {
       llm_ms: roundMs(performance.now() - started),
       prompt_tokens: 0,
       completion_tokens: 0,
-      model: INFER_MODEL,
+      model,
       parsed: null,
-      error: err instanceof Error ? err.message : "infer_failed",
+      // The HTTP status when B3IQ refused the call, else what kept the call from being answered.
+      error:
+        err instanceof B3IQError && err.status !== null
+          ? `infer_http_${err.status}`
+          : err instanceof Error
+            ? err.message
+            : "infer_failed",
     };
   }
 }
@@ -237,7 +248,7 @@ const server = http.createServer(async (req, res) => {
       region: RAILWAY_REGION,
       replica: RAILWAY_REPLICA,
       infer_configured: Boolean(INFER_KEY),
-      infer_endpoint: new URL(INFER_URL).host,
+      infer_endpoint: new URL(b3iq.baseUrl).host,
       model: INFER_MODEL,
       uptime_s: Math.round(process.uptime()),
     });

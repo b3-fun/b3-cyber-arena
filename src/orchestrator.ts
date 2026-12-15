@@ -85,7 +85,8 @@ const BLUE_SQUAD_ROLES: Record<SquadId, string[]> = {
 
 /** A failed model call's reason, for the log: the HTTP status and code when B3IQ answered. */
 function inferFailureReason(err: unknown): string {
-  return err instanceof B3IQError ? `HTTP ${err.status} ${err.code}` : err instanceof Error ? err.message : String(err);
+  if (err instanceof B3IQError && err.status !== null) return `HTTP ${err.status} ${err.code}`;
+  return err instanceof Error ? err.message : String(err);
 }
 
 function buildBlueRoster(size: SwarmSize): BlueRosterSlot[] {
